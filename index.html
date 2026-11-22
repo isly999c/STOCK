@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>華爾街量化風控官 × 台股籌碼操盤手系統 (v4.0.3 Pro 財報新聞完整復原版)</title>
+  <title>台股籌碼監控系統</title>
   <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <!-- React 18 & ReactDOM -->
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <!-- Babel Standalone -->
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
-    body { background-color: #020617; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft JhengHei", sans-serif; }
+    body { background-color: #020617; color: #f8fafc; font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft JhengHei", sans-serif; }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #0f172a; }
     ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
@@ -22,7 +22,7 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen selection:bg-amber-500 selection:text-slate-950">
   <div id="root">
     <div style="padding: 40px; text-align: center; color: #94a3b8; font-size: 14px;">
-      ⏳ 正在啟動【華爾街量化風控官 v4.0.3 Pro】系統引擎...
+      ⏳ 正在啟動【台股籌碼監控系統】引擎...
     </div>
   </div>
 
@@ -50,6 +50,28 @@
     };
 
     const sleepMs = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+    const safeCopyClipboard = (text) => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+          return true;
+        }
+      } catch (e) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
 
     class ErrorBoundary extends React.Component {
       constructor(props) {
@@ -93,7 +115,7 @@
                         }
                       }
                     } catch (e) {
-                      localStorage.removeItem("WALLSTREET_TW_PORTFOLIO_PERMANENT");
+                      try { localStorage.removeItem("WALLSTREET_TW_PORTFOLIO_PERMANENT"); } catch (_) {}
                     }
                     window.location.reload();
                   }}
@@ -128,8 +150,224 @@
     const CLOUD_URL_KEY = "WALLSTREET_TW_CLOUD_URL_PERMANENT";
     const GEMINI_API_KEY_STORAGE = "WALLSTREET_TW_GEMINI_API_KEY";
     const FINMIND_TOKEN_STORAGE = "WALLSTREET_TW_FINMIND_TOKEN";
+    const MARKET_FILTER_STORAGE = "WALLSTREET_TW_MARKET_FILTER_V42";
     const LEGACY_CLOUD_KEY = "WALLSTREET_TW_CLOUD_URL";
     const LEGACY_KEYS = ["wallstreet_tw_stocks_v3", "wallstreet_tw_stocks_v2", "wallstreet_tw_stocks"];
+
+    const EXIT_ALARM_CFG = {
+      volRatioThreshold: 2.0,
+      stallGainMaxPct: 1.0,
+      upperShadowRatio: 0.45,
+      instConsecutiveSellDays: 3,
+      marginUsageWarningPct: 15.0,
+      sblMinIncreaseDays: 3,
+      sblToMarginAlertRatio: 0.8,
+      maBreakConfirmDays: 3,
+      drawdownFromHighPct: 5.0,
+      newsDumpDropPct: -2.5,
+      soxDropThresholdPct: -3.0,
+      us10yDangerPct: 5.0,
+      us10yCautionPct: 4.5,
+      vixDangerLevel: 30.0,
+      vixCautionLevel: 20.0
+    };
+
+    const DEFAULT_MARKET_FILTER = {
+      taiexClose: 36033.29,
+      taiexMa20: 42719.57,
+      taiexDate: "2026-11-20",
+      taiexBelowMa20: true,
+      soxChangePct: -10.73,
+      us10yYield: 4.91,
+      vixIndex: 35.89,
+      usdTwd: 32.94,
+      fieldStatus: {
+        us10y: "2026-11-20基準",
+        vix: "2026-11-20基準",
+        sox: "2026-11-20基準",
+        usdTwd: "2026-11-20基準",
+        taiex: "2026-11-20基準"
+      },
+      syncedAt: "預設載入 2026-11-20 收盤基準"
+    };
+
+    const APPS_SCRIPT_CODE = `// ============================================================================
+// 台股籌碼監控系統 — Google Apps Script 雲端後端 (免 UrlFetchApp 權限版！)
+// 原理：改由試算表內建 GOOGLEFINANCE + IMPORTDATA(FRED) 抓取真實費半/VIX/匯率/美債10Y，
+//       Apps Script 只讀取 MacroData 分頁，100% 避開 UrlFetchApp 權限錯誤！
+// 步驟：
+// 1. 貼上覆蓋 Code.gs 並按儲存 (Ctrl+S)
+// 2. 上方選「testMacro」按「▶ 執行」（會自動建立 MacroData 分頁並抓出 4 項數值）
+// 3. 若美債10Y首次為空，開試算表的 MacroData 分頁點一下上方「允許存取」即可
+// 4. 點「部署」->「管理部署作業」-> 編輯 -> 版本選「新版本」-> 誰可以存取選「所有人」-> 部署
+// ============================================================================
+
+function testMacro() {
+  var data = fetchRealMacroData_();
+  Logger.log(JSON.stringify(data, null, 2));
+  return data;
+}
+
+function doGet(e) {
+  try {
+    if (e && e.parameter && e.parameter.action === "macro") {
+      return jsonOut(fetchRealMacroData_());
+    }
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+    var raw = sheet.getRange("A1").getValue();
+    if (!raw) return jsonOut({ status: "empty", stocks: [] });
+    return ContentService.createTextOutput(String(raw)).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return jsonOut({ status: "error", message: String(err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    var body = e && e.postData && e.postData.contents ? e.postData.contents : "";
+    if (!body) return jsonOut({ status: "error", message: "Empty body" });
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+    sheet.getRange("A1").setValue(body);
+    return jsonOut({ status: "success", updatedAt: new Date().toISOString() });
+  } catch (err) {
+    return jsonOut({ status: "error", message: String(err) });
+  }
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function ensureMacroSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName("MacroData");
+  var isNew = false;
+  if (!sh) {
+    sh = ss.insertSheet("MacroData");
+    isNew = true;
+  }
+  if (isNew || String(sh.getRange("A1").getValue()) !== "項目") {
+    sh.getRange("A1:C5").setValues([
+      ["項目", "數值 / 日期", "漲跌幅% / 殖利率%"],
+      ["SOX (費半指數)", '=IFERROR(GOOGLEFINANCE("INDEXNASDAQ:SOX", "price"), "")', '=IFERROR(GOOGLEFINANCE("INDEXNASDAQ:SOX", "changepct"), "")'],
+      ["VIX (恐慌指數)", '=IFERROR(GOOGLEFINANCE("INDEXCBOE:VIX", "price"), "")', ""],
+      ["USD/TWD (匯率)", '=IFERROR(GOOGLEFINANCE("CURRENCY:USDTWD"), "")', ""],
+      ["US10Y (FRED DGS10)", '=IFERROR(LET(d, IMPORTDATA("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10&cosd="&TEXT(TODAY()-30,"yyyy-mm-dd")), f, FILTER(d, ISNUMBER(INDEX(d, 0, 2))), CHOOSEROWS(f, -1)), "")', ""]
+    ]);
+    SpreadsheetApp.flush();
+    Utilities.sleep(1500);
+  }
+  return sh;
+}
+
+function toValidNum_(v) {
+  if (v === "" || v === null || v === undefined) return null;
+  var n = Number(v);
+  return isFinite(n) ? n : null;
+}
+
+function formatDateCell_(v) {
+  if (!v) return "";
+  if (v instanceof Date) {
+    return Utilities.formatDate(v, "Asia/Taipei", "yyyy-MM-dd");
+  }
+  return String(v).slice(0, 10);
+}
+
+function fetchRealMacroData_() {
+  var debug = [];
+  var sh = ensureMacroSheet_();
+  SpreadsheetApp.flush();
+  var vals = sh.getRange("B2:C5").getValues();
+
+  var soxClose = toValidNum_(vals[0][0]);
+  var soxChangePct = toValidNum_(vals[0][1]);
+  var vixIndex = toValidNum_(vals[1][0]);
+  var usdTwd = toValidNum_(vals[2][0]);
+  var us10yDate = formatDateCell_(vals[3][0]);
+  var us10yYield = toValidNum_(vals[3][1]);
+
+  if (soxChangePct === null) debug.push("SOX 公式計算中或暫無報價");
+  if (vixIndex === null) debug.push("VIX 公式計算中或暫無報價");
+  if (usdTwd === null) debug.push("USDTWD 公式計算中或暫無報價");
+  if (us10yYield === null) debug.push("FRED DGS10 尚未載入（請開啟試算表 MacroData 分頁確認是否需點「允許存取」）");
+
+  return {
+    status: "success",
+    source: "Google Apps Script",
+    updatedAt: new Date().toISOString(),
+    soxChangePct: soxChangePct !== null ? Number(soxChangePct.toFixed(2)) : null,
+    soxClose: soxClose !== null ? Number(soxClose.toFixed(2)) : null,
+    vixIndex: vixIndex !== null ? Number(vixIndex.toFixed(2)) : null,
+    us10yYield: us10yYield !== null ? Number(us10yYield.toFixed(2)) : null,
+    us10yDate: us10yDate,
+    usdTwd: usdTwd !== null ? Number(usdTwd.toFixed(2)) : null,
+    debug: debug
+  };
+}`;
+
+    // 🌐 總經 × 建議整體資金水位上限計算引擎
+    const computeMacroAllocation = (mf) => {
+      const us10y = safeNum(mf.us10yYield, 0);
+      const vix = safeNum(mf.vixIndex, 0);
+      const sox = safeNum(mf.soxChangePct, 0);
+      const usdTwd = safeNum(mf.usdTwd, 0);
+      let maxExposure = 80; // 多頭基準上限 80%（固定留 20% 現金緩衝）
+      const reasons = [];
+
+      if (us10y >= EXIT_ALARM_CFG.us10yDangerPct) {
+        maxExposure -= 25;
+        reasons.push(`美債10Y殖利率 ${us10y.toFixed(2)}% ≥ 5.0%（高利率殺估值，水位強制 -25%）`);
+      } else if (us10y >= EXIT_ALARM_CFG.us10yCautionPct) {
+        maxExposure -= 10;
+        reasons.push(`美債10Y殖利率 ${us10y.toFixed(2)}% 處於 4.5%~5.0% 偏高區（水位 -10%）`);
+      }
+
+      if (vix >= EXIT_ALARM_CFG.vixDangerLevel) {
+        maxExposure -= 20;
+        reasons.push(`VIX 恐慌指數 ${vix.toFixed(1)} ≥ 30（極端波動，水位 -20% 且禁開槓桿）`);
+      } else if (vix >= EXIT_ALARM_CFG.vixCautionLevel) {
+        maxExposure -= 10;
+        reasons.push(`VIX 恐慌指數 ${vix.toFixed(1)} ≥ 20（波動升溫，水位 -10%）`);
+      }
+
+      if (mf.taiexBelowMa20) {
+        maxExposure -= 20;
+        reasons.push("台股加權指數跌破 20MA 月線（空頭防守，水位 -20%）");
+      }
+
+      if (sox <= EXIT_ALARM_CFG.soxDropThresholdPct) {
+        maxExposure -= 10;
+        reasons.push(`費半單日重挫 ${sox.toFixed(1)}% ≤ -3%（半導體風險升溫，水位 -10%）`);
+      }
+
+      if (usdTwd >= 33.0) {
+        maxExposure -= 5;
+        reasons.push(`台幣貶破 33.0 (${usdTwd.toFixed(2)})，留意熱錢外流（水位 -5%）`);
+      }
+
+      const cappedExposure = Math.max(15, Math.min(80, maxExposure));
+      const minCashPct = 100 - cappedExposure;
+      let regime = "NORMAL";
+      let regimeLabel = "🟢 多頭常態配置";
+      if (cappedExposure <= 40) {
+        regime = "DEFENSIVE";
+        regimeLabel = "🔴 現金為王（大幅降水位）";
+      } else if (cappedExposure <= 65) {
+        regime = "CAUTIOUS";
+        regimeLabel = "🟡 審慎控倉（縮減持股水位）";
+      }
+
+      const macroRedFlag = us10y >= EXIT_ALARM_CFG.us10yDangerPct || vix >= EXIT_ALARM_CFG.vixDangerLevel;
+      return {
+        maxExposure: cappedExposure,
+        minCashPct,
+        regime,
+        regimeLabel,
+        macroRedFlag,
+        reasons: reasons.length ? reasons : ["總經與大盤環境尚屬穩定，維持常態波段水位上限。"]
+      };
+    };
 
     const DEFAULT_ACCOUNTS = [
       { id: "acc_main", name: "👤 主力波段帳戶" },
@@ -145,6 +383,7 @@
       "00687B": "國泰20年美債", "00713": "元大台灣高息低波", "00881": "國泰台灣5G+",
       "009802": "富邦旗艦50", "009803": "保德信市值動能50", "00631L": "元大台灣50正2",
       "00685L": "群益臺灣加權正2", "00915": "凱基優選高股息30", "00918": "大華優利高填息30",
+      "00406A": "主動中信台灣收益",
       "2330": "台積電", "2317": "鴻海", "2454": "聯發科", "3017": "奇鋐",
       "2382": "廣達", "3231": "緯創", "2603": "長榮", "2609": "陽明",
       "2615": "萬海", "2308": "台達電", "2881": "富邦金", "2882": "國泰金",
@@ -157,7 +396,7 @@
       "6274": "台燿", "2383": "台光電", "3037": "欣興", "8046": "南電",
       "3189": "景碩", "1513": "中興電", "1519": "華城", "1503": "士電",
       "1504": "東元", "1609": "大亞", "2002": "中鋼", "1101": "台泥",
-      "4938": "和碩", "2834": "臺企銀", "8271": "宇瞻", "1605": "華新", "6284": "佳邦", "3088": "艾訊"
+      "4938": "和碩", "2834": "臺企銀", "8271": "宇瞻", "1605": "華新", "6284": "佳邦", "3088": "艾訊", "6933": "宏碁創達", "2344": "華邦電", "2408": "南亞科", "2337": "旺宏", "3481": "群創", "2409": "友達", "6770": "力積電", "1303": "南亞", "2313": "華通", "3260": "威剛", "8299": "群聯", "2353": "宏碁", "2324": "仁寶", "2356": "英業達", "2449": "京元電子", "3006": "晶豪科", "6239": "力成", "2884": "玉山金", "2880": "華南金", "2890": "永豐金", "2892": "第一金", "5880": "合庫金", "2887": "台新新光金", "2883": "凱基金", "2885": "元大金", "2610": "華航", "2618": "長榮航"
     };
 
     const ETF_FUNDAMENTAL_DB = {
@@ -275,6 +514,22 @@
         fundamentalNote: "CoWoS 先進封裝與 2奈米需求強勁，籌碼集中度四線達標。",
         financialDetails: DEMO_TSMC_FIN_DETAILS,
         chipDetails: DEMO_TSMC_CHIP_DETAILS,
+        exitMetrics: {
+          volRatio20: 1.15,
+          dayChangePct: 1.4,
+          upperShadowRatio: 0.15,
+          isOpenHighDump: false,
+          high20d: 1095,
+          belowMa10Days: 0,
+          ma20DeductPrice: 1010,
+          foreignSellStreak: 0,
+          instTotalSellStreak: 0,
+          marginUsagePct: 4.2,
+          marginDiff3d: -1200,
+          sblIncDays5d: 0
+        },
+        manualGoodNewsSelloff: false,
+        sectorLeaderLimitDown: false,
         newsItems: [
           { title: "台積電先進製程產能滿載 法人上修明年資本支出與獲利展望", pubDate: "近期焦點", link: "https://news.google.com/search?q=2330+台積電&hl=zh-TW&gl=TW&ceid=TW:zh-Hant" }
         ]
@@ -332,9 +587,10 @@
       if (!item || typeof item !== "object") return INITIAL_STOCKS[0];
       const cleanCode = String(item.code || "0000").trim().toUpperCase();
       const rawName = String(item.name || "").trim();
-      const fixedName = BUILTIN_STOCK_DIR[cleanCode] && (!rawName || rawName.includes("自動抓取") || rawName.includes("台股精選") || rawName.includes("台股 ") || rawName.includes("台股("))
+      const isNumericBadName = /^\d+$/.test(rawName) || rawName === cleanCode;
+      const fixedName = BUILTIN_STOCK_DIR[cleanCode] && (!rawName || isNumericBadName || rawName.includes("自動抓取") || rawName.includes("台股精選") || rawName.includes("台股 ") || rawName.includes("台股("))
         ? BUILTIN_STOCK_DIR[cleanCode]
-        : (rawName || BUILTIN_STOCK_DIR[cleanCode] || `台股(${cleanCode})`);
+        : (isNumericBadName ? (BUILTIN_STOCK_DIR[cleanCode] || `台股(${cleanCode})`) : (rawName || BUILTIN_STOCK_DIR[cleanCode] || `台股(${cleanCode})`));
 
       const avgCost = safeNum(item.avgCost ?? item.cost, 100);
       const todayClose = safeNum(item.todayClose ?? item.closePrice, avgCost);
@@ -399,6 +655,37 @@
             }
           : defaultFinDetails,
         chipDetails: normalizeChipDetails(item.chipDetails) || defaultChipDetails,
+        exitMetrics: item.exitMetrics && typeof item.exitMetrics === "object"
+          ? {
+              volRatio20: safeNum(item.exitMetrics.volRatio20, 1.0),
+              dayChangePct: safeNum(item.exitMetrics.dayChangePct, 0),
+              upperShadowRatio: safeNum(item.exitMetrics.upperShadowRatio, 0),
+              isOpenHighDump: Boolean(item.exitMetrics.isOpenHighDump),
+              high20d: safeNum(item.exitMetrics.high20d, prevHigh),
+              belowMa10Days: safeNum(item.exitMetrics.belowMa10Days, 0),
+              ma20DeductPrice: safeNum(item.exitMetrics.ma20DeductPrice, 0),
+              foreignSellStreak: safeNum(item.exitMetrics.foreignSellStreak, 0),
+              instTotalSellStreak: safeNum(item.exitMetrics.instTotalSellStreak, 0),
+              marginUsagePct: safeNum(item.exitMetrics.marginUsagePct, 0),
+              marginDiff3d: safeNum(item.exitMetrics.marginDiff3d, 0),
+              sblIncDays5d: safeNum(item.exitMetrics.sblIncDays5d, 0)
+            }
+          : {
+              volRatio20: 1.0,
+              dayChangePct: 0,
+              upperShadowRatio: 0,
+              isOpenHighDump: false,
+              high20d: prevHigh,
+              belowMa10Days: 0,
+              ma20DeductPrice: 0,
+              foreignSellStreak: 0,
+              instTotalSellStreak: 0,
+              marginUsagePct: 0,
+              marginDiff3d: 0,
+              sblIncDays5d: 0
+            },
+        manualGoodNewsSelloff: Boolean(item.manualGoodNewsSelloff),
+        sectorLeaderLimitDown: Boolean(item.sectorLeaderLimitDown),
         newsItems: Array.isArray(item.newsItems) ? item.newsItems : []
       };
     };
@@ -439,14 +726,63 @@
         return INITIAL_STOCKS;
       });
 
+      const [marketFilter, setMarketFilter] = useState(() => {
+        try {
+          const raw = localStorage.getItem(MARKET_FILTER_STORAGE);
+          if (raw) return { ...DEFAULT_MARKET_FILTER, ...JSON.parse(raw) };
+        } catch (e) {}
+        return DEFAULT_MARKET_FILTER;
+      });
+      const [isSyncingMarket, setIsSyncingMarket] = useState(false);
+      const [globalNews, setGlobalNews] = useState([
+        {
+          title: "Google 財經即時檢索：美股、費城半導體、美債 10 年期殖利率與台積電 ADR 最新動態",
+          pubDate: "即時檢索",
+          link: "https://news.google.com/search?q=%E7%BE%8E%E8%82%A1+%E8%B2%BB%E5%8D%8A+%E7%BE%8E%E5%82%B5%E6%AE%96%E5%88%A9%E7%8E%87+%E5%8F%B0%E7%A9%8D%E9%9B%BBADR&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+        },
+        {
+          title: "鉅亨網國際股：美股收盤、Fed 利率政策與晶片股要聞總覽",
+          pubDate: "鉅亨網",
+          link: "https://news.cnyes.com/news/cat/us_stock"
+        },
+        {
+          title: "經濟日報國際財經：全球股市、匯市與美債殖利率焦點",
+          pubDate: "經濟日報",
+          link: "https://money.udn.com/money/cate/5588"
+        },
+        {
+          title: "CNBC Markets：US 10-Year Treasury Yield, VIX & Semiconductor News",
+          pubDate: "CNBC",
+          link: "https://www.cnbc.com/markets/"
+        }
+      ]);
+      const [isSyncingGlobalNews, setIsSyncingGlobalNews] = useState(false);
+
+      const handleSyncGlobalNews = async () => {
+        setIsSyncingGlobalNews(true);
+        try {
+          const rssUrl = "https://news.google.com/rss/search?q=" + encodeURIComponent("美股 費半 OR 美債殖利率 OR 聯準會 OR 輝達 OR 台積電ADR") + "&hl=zh-TW&gl=TW&ceid=TW:zh-Hant";
+          const json = await safeFetchJson(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`, 6500);
+          if (Array.isArray(json?.items) && json.items.length > 0) {
+            setGlobalNews(json.items.slice(0, 6).map(item => ({
+              title: item.title,
+              pubDate: item.pubDate ? item.pubDate.slice(0, 10) : "最新",
+              link: item.link
+            })));
+          }
+        } finally {
+          setIsSyncingGlobalNews(false);
+        }
+      };
+
       const [cloudUrl, setCloudUrl] = useState(() => {
-        return localStorage.getItem(CLOUD_URL_KEY) || localStorage.getItem(LEGACY_CLOUD_KEY) || "";
+        try { return localStorage.getItem(CLOUD_URL_KEY) || localStorage.getItem(LEGACY_CLOUD_KEY) || ""; } catch (e) { return ""; }
       });
       const [geminiApiKey, setGeminiApiKey] = useState(() => {
-        return localStorage.getItem(GEMINI_API_KEY_STORAGE) || "";
+        try { return localStorage.getItem(GEMINI_API_KEY_STORAGE) || ""; } catch (e) { return ""; }
       });
       const [finmindToken, setFinmindToken] = useState(() => {
-        return localStorage.getItem(FINMIND_TOKEN_STORAGE) || "";
+        try { return localStorage.getItem(FINMIND_TOKEN_STORAGE) || ""; } catch (e) { return ""; }
       });
 
       const [isCloudPushing, setIsCloudPushing] = useState(false);
@@ -483,6 +819,53 @@
       const [isAddModalOpen, setIsAddModalOpen] = useState(false);
       const [isEditDrawerOpen, setIsEditDrawerOpen] = useState(false);
       const [isRuleExplainOpen, setIsRuleExplainOpen] = useState(false);
+      const [isGasModalOpen, setIsGasModalOpen] = useState(false);
+      const [gasTestMsg, setGasTestMsg] = useState("");
+      const [isTestingGas, setIsTestingGas] = useState(false);
+
+      const fetchGasMacroDiagnostic = async (rawUrl) => {
+        const u = String(rawUrl || "").trim();
+        if (!u) return { ok: false, reason: "EMPTY_URL", msg: "尚未填入 Apps Script 網址（cloudUrl）！請點「📜 設定 Apps Script 後端」貼上您的 .../exec 網址" };
+        if (!/^https:\/\/script\.google\.com\/macros\/s\//.test(u)) {
+          return { ok: false, reason: "BAD_URL", msg: "網址格式不正確，應為 https://script.google.com/macros/s/.../exec" };
+        }
+        const target = `${u}${u.includes("?") ? "&" : "?"}action=macro&_t=${Date.now()}`;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 15000);
+        try {
+          const res = await fetch(target, { method: "GET", redirect: "follow", signal: ctrl.signal });
+          clearTimeout(timer);
+          const txt = await res.text();
+          if (!res.ok) return { ok: false, reason: "HTTP_ERR", msg: `HTTP ${res.status} 錯誤` };
+          if (txt.trim().startsWith("<")) {
+            return { ok: false, reason: "LOGIN_HTML", msg: "回傳了 Google 登入頁而非 JSON！請確認部署時「誰可以存取」已設為「所有人」" };
+          }
+          const data = JSON.parse(txt);
+          if (data && data.status === "success" && data.source === "Google Apps Script") {
+            return { ok: true, data };
+          }
+          return { ok: false, reason: "OLD_VERSION", msg: "網址有連通，但回傳的是舊版庫存 JSON（請在 Apps Script 點「管理部署作業 → 編輯 → 版本選新版本 → 部署」）" };
+        } catch (err) {
+          clearTimeout(timer);
+          if (err && err.name === "AbortError") {
+            return { ok: false, reason: "TIMEOUT", msg: "連線逾時（15 秒），請稍後重試" };
+          }
+          return { ok: false, reason: "CORS_OR_NET", msg: "被瀏覽器 CORS 或登入轉址阻擋！請確認 Apps Script 部署時「誰可以存取」為「所有人」且已發布「新版本」" };
+        }
+      };
+
+      const handleTestGasConnection = async () => {
+        setIsTestingGas(true);
+        setGasTestMsg("⏳ 正在測試連線至 Apps Script ?action=macro ...");
+        const r = await fetchGasMacroDiagnostic(cloudUrl);
+        if (r.ok) {
+          const d = r.data;
+          setGasTestMsg(`✅ 連線成功！費半 ${d.soxChangePct ?? "-"}%｜VIX ${d.vixIndex ?? "-"}｜美債10Y ${d.us10yYield ?? "-"}%｜匯率 ${d.usdTwd ?? "-"}${Array.isArray(d.debug) && d.debug.length ? `（提示：${d.debug.join("；")}）` : ""}`);
+        } else {
+          setGasTestMsg(`❌ ${r.msg}`);
+        }
+        setIsTestingGas(false);
+      };
       const fileInputRef = useRef(null);
       const diagSectionRef = useRef(null);
 
@@ -505,6 +888,37 @@
       const [syncProgressText, setSyncProgressText] = useState("");
       const [stockDict, setStockDict] = useState(BUILTIN_STOCK_DIR);
 
+      // 啟動時於背景靜默載入完整台股代號名稱字典 (FinMind TaiwanStockInfo)，輸入任何股號都能自動帶出中文名稱
+      useEffect(() => {
+        let cancelled = false;
+        (async () => {
+          try {
+            const cached = localStorage.getItem("WALLSTREET_TW_STOCK_DICT_CACHE");
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (parsed && parsed.map && Object.keys(parsed.map).length > 500) {
+                if (!cancelled) setStockDict(prev => ({ ...parsed.map, ...prev }));
+                if (Date.now() - (parsed.ts || 0) < 7 * 86400000) return;
+              }
+            }
+          } catch (e) {}
+          const infoJson = await safeFetchJson(buildFinMindUrl("TaiwanStockInfo", ""), 10000);
+          if (!cancelled && Array.isArray(infoJson?.data) && infoJson.data.length > 100) {
+            const fullMap = { ...BUILTIN_STOCK_DIR };
+            infoJson.data.forEach(item => {
+              if (item.stock_id && item.stock_name) {
+                fullMap[String(item.stock_id).trim().toUpperCase()] = String(item.stock_name).trim();
+              }
+            });
+            setStockDict(fullMap);
+            try {
+              localStorage.setItem("WALLSTREET_TW_STOCK_DICT_CACHE", JSON.stringify({ ts: Date.now(), map: fullMap }));
+            } catch (e) {}
+          }
+        })();
+        return () => { cancelled = true; };
+      }, []);
+
       useEffect(() => {
         try {
           const jsonStr = JSON.stringify(stocks);
@@ -514,10 +928,12 @@
       }, [stocks]);
 
       useEffect(() => {
-        try {
-          localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts));
-        } catch (e) {}
+        try { localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts)); } catch (e) {}
       }, [accounts]);
+
+      useEffect(() => {
+        try { localStorage.setItem(MARKET_FILTER_STORAGE, JSON.stringify(marketFilter)); } catch (e) {}
+      }, [marketFilter]);
 
       useEffect(() => {
         try {
@@ -527,15 +943,11 @@
       }, [cloudUrl]);
 
       useEffect(() => {
-        try {
-          localStorage.setItem(GEMINI_API_KEY_STORAGE, geminiApiKey);
-        } catch (e) {}
+        try { localStorage.setItem(GEMINI_API_KEY_STORAGE, geminiApiKey); } catch (e) {}
       }, [geminiApiKey]);
 
       useEffect(() => {
-        try {
-          localStorage.setItem(FINMIND_TOKEN_STORAGE, finmindToken);
-        } catch (e) {}
+        try { localStorage.setItem(FINMIND_TOKEN_STORAGE, finmindToken); } catch (e) {}
       }, [finmindToken]);
 
       useEffect(() => {
@@ -560,7 +972,214 @@
       }, []);
 
       // ============================================================================
-      // 🌐 全方位大數據抓取引擎 (v4.0.3 完整復原 3年(1180天)財報 YoY + 新聞 + 借券賣出)
+      // 🌐 同步大盤 TAIEX 月線濾網 (訊號 6)
+      // ============================================================================
+      const fetchStooqQuote = async (stooqSym) => {
+        // Stooq 每日歷史 CSV（支援 ^sox 費半指數、^vix 等真實指數，免用 ETF 替代）
+        const csvUrl = `https://stooq.com/q/d/l/?s=${stooqSym}&i=d`;
+        const proxies = [
+          { url: `https://api.allorigins.win/get?url=${encodeURIComponent(csvUrl)}`, wrapped: true },
+          { url: `https://corsproxy.io/?url=${encodeURIComponent(csvUrl)}`, wrapped: false },
+          { url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(csvUrl)}`, wrapped: false }
+        ];
+        for (const px of proxies) {
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 6500);
+            const res = await fetch(px.url, { signal: ctrl.signal });
+            clearTimeout(timer);
+            if (!res.ok) continue;
+            const text = px.wrapped ? (await res.json())?.contents : await res.text();
+            if (!text || !text.includes("Close")) continue;
+            const lines = text.trim().split(/\r?\n/).filter(l => l && !l.startsWith("Date"));
+            if (lines.length >= 2) {
+              const parseClose = (line) => Number(line.split(",")[4]);
+              const last = parseClose(lines[lines.length - 1]);
+              const prev = parseClose(lines[lines.length - 2]);
+              if (Number.isFinite(last) && last > 0 && Number.isFinite(prev) && prev > 0) {
+                return { last, pct: Number((((last - prev) / prev) * 100).toFixed(2)) };
+              }
+            }
+          } catch (e) {}
+        }
+        return null;
+      };
+
+      const fetchYahooQuoteQuick = async (symbol, stooqFallbackSym = "") => {
+        // 避免 ^ 被雙重編碼，同時輪詢 query1 / query2 與多組 CORS 代理
+        const urls = [
+          `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?range=5d&interval=1d`,
+          `https://query2.finance.yahoo.com/v8/finance/chart/${symbol}?range=5d&interval=1d`
+        ];
+        for (const targetUrl of urls) {
+          const proxies = [
+            { url: `https://corsproxy.io/?url=${encodeURIComponent(targetUrl)}`, wrapped: false },
+            { url: `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`, wrapped: true },
+            { url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`, wrapped: false }
+          ];
+          for (const px of proxies) {
+            try {
+              const raw = await safeFetchJson(px.url, 6000);
+              const data = px.wrapped && raw?.contents ? JSON.parse(raw.contents) : raw;
+              const res = data?.chart?.result?.[0];
+              const closes = (res?.indicators?.quote?.[0]?.close || []).filter(v => v != null && Number.isFinite(Number(v)));
+              if (closes.length >= 1) {
+                const last = Number(closes[closes.length - 1]);
+                const prev = closes.length >= 2 ? Number(closes[closes.length - 2]) : last;
+                const pct = prev > 0 ? Number((((last - prev) / prev) * 100).toFixed(2)) : 0;
+                return { last, pct };
+              }
+            } catch (e) {}
+          }
+        }
+        if (stooqFallbackSym) {
+          return await fetchStooqQuote(stooqFallbackSym);
+        }
+        return null;
+      };
+
+      const fetchUsdTwdNative = async () => {
+        // 1. 原生支援 CORS 的免費即時匯率 API
+        const er = await safeFetchJson("https://open.er-api.com/v6/latest/USD", 6000);
+        if (er?.rates?.TWD && Number.isFinite(Number(er.rates.TWD))) {
+          return { rate: Number(Number(er.rates.TWD).toFixed(2)), src: "即時匯率" };
+        }
+        // 2. FinMind 台灣銀行即期匯率備援 (原生支援 CORS)
+        const start14 = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+        const fmFx = await safeFetchJson(buildFinMindUrl("TaiwanExchangeRate", "USD", start14), 6000);
+        if (Array.isArray(fmFx?.data) && fmFx.data.length > 0) {
+          const lastFx = fmFx.data[fmFx.data.length - 1];
+          const spot = Number(lastFx.spot_sell || lastFx.spot_buy || lastFx.cash_sell || 0);
+          if (spot > 20) return { rate: Number(spot.toFixed(2)), src: "台銀即期" };
+        }
+        return null;
+      };
+
+      const handleSyncMarketTaiex = async (silent = false) => {
+        setIsSyncingMarket(true);
+        try {
+          const startD70 = new Date(Date.now() - 75 * 86400000).toISOString().slice(0, 10);
+          const trimmedCloud = cloudUrl.trim();
+          const [json, gasDiag] = await Promise.all([
+            safeFetchJson(buildFinMindUrl("TaiwanStockPrice", "TAIEX", startD70), 8500),
+            fetchGasMacroDiagnostic(trimmedCloud)
+          ]);
+          const gasMacro = gasDiag.ok ? gasDiag.data : null;
+          const hasGasMacro = Boolean(gasMacro);
+          const gasShortErr = gasDiag.reason === "EMPTY_URL"
+            ? "⚠️ 請先貼上cloudUrl"
+            : gasDiag.reason === "OLD_VERSION"
+              ? "⚠️ 未發布新版本"
+              : gasDiag.reason === "CORS_OR_NET" || gasDiag.reason === "LOGIN_HTML"
+                ? "⚠️ 權限需設所有人"
+                : "⚠️ 請點設定測試";
+
+          // 若 Apps Script 尚未更新或部分欄位為空，才啟動前端免代理匯率與備援
+          const [fxRes, tnxQ, vixQ, soxQ] = await Promise.all([
+            hasGasMacro && gasMacro.usdTwd ? Promise.resolve(null) : fetchUsdTwdNative(),
+            hasGasMacro && gasMacro.us10yYield !== null ? Promise.resolve(null) : fetchYahooQuoteQuick("^TNX", "10usy.b"),
+            hasGasMacro && gasMacro.vixIndex !== null ? Promise.resolve(null) : fetchYahooQuoteQuick("^VIX", "^vix"),
+            hasGasMacro && gasMacro.soxChangePct !== null ? Promise.resolve(null) : fetchYahooQuoteQuick("^SOX", "^sox")
+          ]);
+
+          const updates = {};
+          const nextStatus = { ...(marketFilter.fieldStatus || {}) };
+          const okList = [];
+          const failList = [];
+
+          if (Array.isArray(json?.data) && json.data.length >= 20) {
+            const rows = json.data.filter(r => Number(r.close) > 0).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+            const latest = rows[rows.length - 1];
+            const ma20Slice = rows.slice(-20);
+            const taiexMa20 = Number((ma20Slice.reduce((a, b) => a + Number(b.close), 0) / ma20Slice.length).toFixed(2));
+            const taiexClose = Number(latest.close);
+            updates.taiexClose = taiexClose;
+            updates.taiexMa20 = taiexMa20;
+            updates.taiexDate = latest.date;
+            updates.taiexBelowMa20 = taiexClose < taiexMa20;
+            nextStatus.taiex = `✅ ${latest.date}`;
+            okList.push("大盤");
+          } else {
+            nextStatus.taiex = "⚠️ 需手動核對";
+            failList.push("大盤");
+          }
+
+          if (hasGasMacro && gasMacro.usdTwd) {
+            updates.usdTwd = Number(gasMacro.usdTwd);
+            nextStatus.usdTwd = "✅ Apps Script直抓";
+            okList.push("台幣匯率");
+          } else if (fxRes) {
+            updates.usdTwd = fxRes.rate;
+            nextStatus.usdTwd = `✅ ${fxRes.src}`;
+            okList.push("台幣匯率");
+          } else {
+            nextStatus.usdTwd = "⚠️ 需手動核對";
+            failList.push("匯率");
+          }
+
+          if (hasGasMacro && gasMacro.us10yYield !== null && gasMacro.us10yYield !== undefined) {
+            updates.us10yYield = Number(gasMacro.us10yYield);
+            nextStatus.us10y = gasMacro.us10yDate ? `✅ FRED (${gasMacro.us10yDate})` : "✅ Apps Script直抓";
+            okList.push("美債10Y");
+          } else if (tnxQ) {
+            updates.us10yYield = Number((tnxQ.last > 20 ? tnxQ.last / 10 : tnxQ.last).toFixed(2));
+            nextStatus.us10y = "✅ 即時抓取";
+            okList.push("美債10Y");
+          } else {
+            nextStatus.us10y = gasShortErr;
+            failList.push("美債10Y");
+          }
+
+          if (hasGasMacro && gasMacro.vixIndex !== null && gasMacro.vixIndex !== undefined) {
+            updates.vixIndex = Number(gasMacro.vixIndex);
+            nextStatus.vix = "✅ Apps Script直抓";
+            okList.push("VIX");
+          } else if (vixQ) {
+            updates.vixIndex = Number(vixQ.last.toFixed(2));
+            nextStatus.vix = "✅ 即時抓取";
+            okList.push("VIX");
+          } else {
+            nextStatus.vix = gasShortErr;
+            failList.push("VIX");
+          }
+
+          if (hasGasMacro && gasMacro.soxChangePct !== null && gasMacro.soxChangePct !== undefined) {
+            updates.soxChangePct = Number(gasMacro.soxChangePct);
+            nextStatus.sox = gasMacro.soxClose ? `✅ ^SOX (${gasMacro.soxClose})` : "✅ Apps Script直抓";
+            okList.push("費半(^SOX)");
+          } else if (soxQ) {
+            updates.soxChangePct = soxQ.pct;
+            nextStatus.sox = "✅ ^SOX即時";
+            okList.push("費半(^SOX)");
+          } else {
+            nextStatus.sox = gasShortErr;
+            failList.push("費半(^SOX)");
+          }
+          handleSyncGlobalNews();
+
+          const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+          updates.fieldStatus = nextStatus;
+          updates.syncedAt = failList.length === 0
+            ? `${nowStr} 全部即時同步${hasGasMacro ? " (Apps Script)" : ""}`
+            : `${nowStr} 已同步：${okList.join("/")}｜未抓到：${failList.join("/")}`;
+
+          setMarketFilter(prev => ({ ...prev, ...updates }));
+          if (!silent) {
+            if (failList.length === 0) {
+              setSyncBannerMsg(`✅ 總經與大盤全部同步完成（美債10Y ${updates.us10yYield}%｜VIX ${updates.vixIndex}｜費半 ${fmtSignNum(updates.soxChangePct, 2)}｜匯率 ${updates.usdTwd}）！`);
+            } else if (!hasGasMacro) {
+              setSyncBannerMsg(`⚠️ Apps Script 抓取失敗：${gasDiag.msg}（已用備援更新【${okList.join("、") || "無"}】）`);
+            } else {
+              const gasErr = Array.isArray(gasMacro?.debug) && gasMacro.debug.length > 0 ? `（後端回報：${gasMacro.debug[0]}）` : ""; setSyncBannerMsg(`⚠️ 已更新【${okList.join("、")}】；【${failList.join("、")}】暫無報價${gasErr}，維持基準值。`);
+            }
+          }
+        } finally {
+          setIsSyncingMarket(false);
+        }
+      };
+
+      // ============================================================================
+      // 🌐 全方位大數據抓取引擎 (v4.1.0 整合 6 大逃命警訊指標萃取)
       // ============================================================================
       const fetchSingleStockMarketData = async (stockItem) => {
         const cleanCode = String(stockItem.code).trim().toUpperCase();
@@ -569,8 +1188,10 @@
 
         try {
           let fetchedName = BUILTIN_STOCK_DIR[cleanCode] || stockDict[cleanCode] || "";
-          if (!fetchedName && stockItem.name && !stockItem.name.includes("自動抓取") && !stockItem.name.includes("抓取中") && !stockItem.name.includes("台股(")) {
-            fetchedName = stockItem.name;
+          const rawItemName = String(stockItem.name || "").trim();
+          const isBadName = !rawItemName || /^\d+$/.test(rawItemName) || rawItemName === cleanCode || rawItemName.includes("自動抓取") || rawItemName.includes("抓取中") || rawItemName.includes("查詢中") || rawItemName.includes("台股(");
+          if (!fetchedName && !isBadName) {
+            fetchedName = rawItemName;
           }
 
           let priceResult = null;
@@ -590,7 +1211,9 @@
           let fundRevGrowthTheme = stockItem.fundRevGrowthTheme;
           let sourceLabel = "";
 
-          // ⚠️ 關鍵修復：完整抓足 1180 天 (超過 3 年)，才能計算近 12 個月營收 YoY 與近 8 季財報 YoY！
+          // 6 大逃命警訊專用萃取欄位
+          const nextExitMetrics = { ...(stockItem.exitMetrics || {}) };
+
           const startD130 = new Date(Date.now() - 135 * 86400000).toISOString().slice(0, 10);
           const startD70 = new Date(Date.now() - 75 * 86400000).toISOString().slice(0, 10);
           const startD3Years = new Date(Date.now() - 1180 * 86400000).toISOString().slice(0, 10);
@@ -617,8 +1240,8 @@
             if (klineRows.length > 0) {
               const latest = klineRows[klineRows.length - 1];
               const prevRow = klineRows.length >= 2 ? klineRows[klineRows.length - 2] : latest;
-              const calcMA = (n) => {
-                const slice = klineRows.slice(-n);
+              const calcMA = (n, arr = klineRows) => {
+                const slice = arr.slice(-n);
                 const sum = slice.reduce((acc, cur) => acc + Number(cur.close), 0);
                 return Number((sum / slice.length).toFixed(2));
               };
@@ -628,11 +1251,33 @@
               const ma60 = calcMA(60);
               const todayClose = Number(latest.close);
               const todayHigh = Number(latest.max || latest.close);
+              const todayLow = Number(latest.min || latest.close);
               const todayOpen = Number(latest.open || latest.close);
+              const prevClose = Number(prevRow.close || todayClose);
+
+              // 萃取 6 大警訊之價量指標
+              const vol20Slice = klineRows.length > 1 ? klineRows.slice(-21, -1) : klineRows;
+              const avgVol20 = vol20Slice.reduce((a, c) => a + Number(c.Trading_Volume || 0), 0) / Math.max(1, vol20Slice.length);
+              nextExitMetrics.volRatio20 = avgVol20 > 0 ? Number((Number(latest.Trading_Volume || 0) / avgVol20).toFixed(2)) : 1.0;
+              nextExitMetrics.dayChangePct = prevClose > 0 ? Number((((todayClose - prevClose) / prevClose) * 100).toFixed(2)) : 0;
+              const dayRange = Math.max(todayHigh - todayLow, 0.0001);
+              nextExitMetrics.upperShadowRatio = Number(((todayHigh - Math.max(todayOpen, todayClose)) / dayRange).toFixed(2));
+              nextExitMetrics.isOpenHighDump = todayOpen > prevClose && todayClose < todayOpen && nextExitMetrics.dayChangePct <= EXIT_ALARM_CFG.newsDumpDropPct;
+              nextExitMetrics.high20d = Math.max(...klineRows.slice(-20).map(r => Number(r.max || r.close)));
+              nextExitMetrics.ma20DeductPrice = klineRows.length >= 20 ? Number(klineRows[klineRows.length - 20].close) : 0;
+
+              let belowMa10Days = 0;
+              for (let i = klineRows.length - 1; i >= Math.max(0, klineRows.length - 10); i--) {
+                const subSlice = klineRows.slice(0, i + 1);
+                if (subSlice.length < 10) break;
+                const subMa10 = calcMA(10, subSlice);
+                if (Number(klineRows[i].close) < subMa10) belowMa10Days++;
+                else break;
+              }
+              nextExitMetrics.belowMa10Days = belowMa10Days;
 
               const activeMaType = stockItem.stopMaType || "ma20";
               const baseMA = activeMaType === "ma10" ? ma10 : activeMaType === "ma60" ? ma60 : ma20;
-
               const twoDaysBelowMA = activeMaType !== "none" && klineRows.length >= 2 && Number(latest.close) < baseMA && Number(prevRow.close) < baseMA;
               const avgVol5 = klineRows.slice(-5).reduce((a, c) => a + Number(c.Trading_Volume || 0), 0) / Math.min(5, klineRows.length);
               const latestVolumeRatio = avgVol5 > 0 ? Number(latest.Trading_Volume || 0) / avgVol5 : 1.0;
@@ -686,6 +1331,7 @@
                       date: dt,
                       close: c,
                       max: quotes.high?.[idx] || c,
+                      min: quotes.low?.[idx] || c,
                       open: quotes.open?.[idx] || c,
                       Trading_Volume: Number(quotes.volume?.[idx] || 0)
                     };
@@ -695,8 +1341,8 @@
                     klineRows = closes;
                     const latest = closes[closes.length - 1];
                     const prevRow = closes.length >= 2 ? closes[closes.length - 2] : latest;
-                    const calcMA = (n) => {
-                      const sl = closes.slice(-n);
+                    const calcMA = (n, arr = closes) => {
+                      const sl = arr.slice(-n);
                       return Number((sl.reduce((a, b) => a + Number(b.close), 0) / sl.length).toFixed(2));
                     };
                     const ma5 = calcMA(5);
@@ -705,6 +1351,29 @@
                     const ma60 = calcMA(60);
                     const todayClose = Number(Number(latest.close).toFixed(2));
                     const todayHigh = Number(Number(latest.max || latest.close).toFixed(2));
+                    const todayLow = Number(Number(latest.min || latest.close).toFixed(2));
+                    const todayOpen = Number(Number(latest.open || latest.close).toFixed(2));
+                    const prevClose = Number(prevRow.close || todayClose);
+
+                    const vol20Slice = closes.length > 1 ? closes.slice(-21, -1) : closes;
+                    const avgVol20 = vol20Slice.reduce((a, c) => a + Number(c.Trading_Volume || 0), 0) / Math.max(1, vol20Slice.length);
+                    nextExitMetrics.volRatio20 = avgVol20 > 0 ? Number((Number(latest.Trading_Volume || 0) / avgVol20).toFixed(2)) : 1.0;
+                    nextExitMetrics.dayChangePct = prevClose > 0 ? Number((((todayClose - prevClose) / prevClose) * 100).toFixed(2)) : 0;
+                    const dayRange = Math.max(todayHigh - todayLow, 0.0001);
+                    nextExitMetrics.upperShadowRatio = Number(((todayHigh - Math.max(todayOpen, todayClose)) / dayRange).toFixed(2));
+                    nextExitMetrics.isOpenHighDump = todayOpen > prevClose && todayClose < todayOpen && nextExitMetrics.dayChangePct <= EXIT_ALARM_CFG.newsDumpDropPct;
+                    nextExitMetrics.high20d = Math.max(...closes.slice(-20).map(r => Number(r.max || r.close)));
+                    nextExitMetrics.ma20DeductPrice = closes.length >= 20 ? Number(closes[closes.length - 20].close) : 0;
+
+                    let belowMa10Days = 0;
+                    for (let i = closes.length - 1; i >= Math.max(0, closes.length - 10); i--) {
+                      const subSlice = closes.slice(0, i + 1);
+                      if (subSlice.length < 10) break;
+                      const subMa10 = calcMA(10, subSlice);
+                      if (Number(closes[i].close) < subMa10) belowMa10Days++;
+                      else break;
+                    }
+                    nextExitMetrics.belowMa10Days = belowMa10Days;
 
                     const activeMaType = stockItem.stopMaType || "ma20";
                     const baseMA = activeMaType === "ma10" ? ma10 : activeMaType === "ma60" ? ma60 : ma20;
@@ -751,7 +1420,7 @@
           };
           let marginSblHistory20d = [];
 
-          // (A) 近一個月(20日)三大法人買賣超 + 1/5/10/20日籌碼集中度
+          // (A) 近一個月(20日)三大法人買賣超 + 1/5/10/20日籌碼集中度 + 連續賣超天數
           try {
             let dailyList = [];
             if (Array.isArray(instJson?.data) && instJson.data.length > 0) {
@@ -822,6 +1491,20 @@
             }
 
             if (dailyList.length > 0) {
+              // 計算外資與三大法人連續賣超天數
+              let fStreak = 0;
+              for (let i = dailyList.length - 1; i >= 0; i--) {
+                if (dailyList[i].foreign < 0) fStreak++;
+                else break;
+              }
+              let totStreak = 0;
+              for (let i = dailyList.length - 1; i >= 0; i--) {
+                if (dailyList[i].total < 0) totStreak++;
+                else break;
+              }
+              nextExitMetrics.foreignSellStreak = fStreak;
+              nextExitMetrics.instTotalSellStreak = totStreak;
+
               const calcPeriodConc = (days) => {
                 const slice = dailyList.slice(-days);
                 if (slice.length === 0) return { pct: 0, netLots: 0, volLots: 0 };
@@ -891,7 +1574,7 @@
             }
           } catch (e) {}
 
-          // (B) 近一個月(20日)融資融券餘額 + 官方 TaiwanDailyShortSaleBalances (TWT93U) 借券賣出與借券餘額
+          // (B) 近一個月(20日)融資融券餘額 + 官方 TWT93U 借券賣出 + 融資使用率/近5日借券增加天數
           try {
             const sblMapByDate = {};
             if (Array.isArray(sblBalJson?.data) && sblBalJson.data.length > 0) {
@@ -926,6 +1609,7 @@
               const lastMargRow = sortedMarginRows[sortedMarginRows.length - 1] || {};
               const sampleMBal = Number(lastMargRow.MarginPurchaseTodayBalance || 0);
               const sampleMBuy = Number(lastMargRow.MarginPurchaseBuy || 0);
+              const sampleMLimit = Number(lastMargRow.MarginPurchaseLimit || 0);
               if ((sampleMBal >= 500000 && sampleMBal % 1000 === 0) || (sampleMBuy > 0 && sampleMBuy % 1000 === 0)) {
                 margDivisor = 1000;
               } else if (Array.isArray(sblBalJson?.data) && sblBalJson.data.length > 0) {
@@ -936,6 +1620,9 @@
                   if (ratio < 10) margDivisor = 1000;
                 }
               }
+
+              // 計算融資使用率 (%)
+              nextExitMetrics.marginUsagePct = sampleMLimit > 0 ? Number(((sampleMBal / sampleMLimit) * 100).toFixed(1)) : 0;
 
               const fullCreditList = sortedMarginRows.map((r, idx) => {
                 const prevRow = idx >= 1 ? sortedMarginRows[idx - 1] : null;
@@ -992,6 +1679,13 @@
               const recent20Credit = fullCreditList.slice(-20);
               const firstC = recent20Credit[0];
               const lastC = recent20Credit[recent20Credit.length - 1];
+              const prev3C = recent20Credit[Math.max(0, recent20Credit.length - 4)] || lastC;
+              nextExitMetrics.marginDiff3d = lastC.marginBal - prev3C.marginBal;
+
+              // 近 5 日借券賣出餘額增加天數
+              const last5Credit = recent20Credit.slice(-5);
+              nextExitMetrics.sblIncDays5d = last5Credit.filter(x => x.sblSellDiff > 0).length;
+
               const marginDiff20d = lastC.marginBal - firstC.marginBal;
               const shortDiff20d = lastC.shortBal - firstC.shortBal;
               const sblShortDiff20d = lastC.sblSellBal - firstC.sblSellBal;
@@ -1008,11 +1702,11 @@
                 sblShortSellBal: lastC.sblSellBal,
                 sblShortDiff20d,
                 signalText: marginDiff20d <= 0
-                  ? `✅ 近一月(20日)融資減少 ${Math.abs(marginDiff20d).toLocaleString()} 張 (最新 ${lastC.marginBal.toLocaleString()} 張，散戶退場)、融券餘額 ${lastC.shortBal.toLocaleString()} 張 (${fmtSignInt(shortDiff20d, "張")})${sblTextPart}，信用籌碼乾淨！`
-                  : `⚠️ 近一月(20日)融資增加 +${marginDiff20d.toLocaleString()} 張 (最新 ${lastC.marginBal.toLocaleString()} 張)，留意散戶追高浮額；融券餘額 ${lastC.shortBal.toLocaleString()} 張 (${fmtSignInt(shortDiff20d, "張")})${sblTextPart}。`
+                  ? `✅ 近一月(20日)融資減少 ${Math.abs(marginDiff20d).toLocaleString()} 張 (最新 ${lastC.marginBal.toLocaleString()} 張 / 使用率 ${nextExitMetrics.marginUsagePct}%)、融券餘額 ${lastC.shortBal.toLocaleString()} 張 (${fmtSignInt(shortDiff20d, "張")})${sblTextPart}，信用籌碼乾淨！`
+                  : `⚠️ 近一月(20日)融資增加 +${marginDiff20d.toLocaleString()} 張 (最新 ${lastC.marginBal.toLocaleString()} 張 / 使用率 ${nextExitMetrics.marginUsagePct}%)，留意散戶追高浮額；融券餘額 ${lastC.shortBal.toLocaleString()} 張 (${fmtSignInt(shortDiff20d, "張")})${sblTextPart}。`
               };
 
-              margNote = `最新融資 ${lastC.marginBal.toLocaleString()}張 (當日${fmtSignInt(lastC.marginDiff)} / 近一月${fmtSignInt(marginDiff20d)})｜融券 ${lastC.shortBal.toLocaleString()}張 (當日${fmtSignInt(lastC.shortDiff)})${sblTextPart}`;
+              margNote = `最新融資 ${lastC.marginBal.toLocaleString()}張 (使用率 ${nextExitMetrics.marginUsagePct}% / 近一月${fmtSignInt(marginDiff20d)})｜融券 ${lastC.shortBal.toLocaleString()}張 (當日${fmtSignInt(lastC.shortDiff)})${sblTextPart}`;
               chipMarginDownShortUp = lastC.marginDiff <= 0 || marginDiff20d <= 0;
 
               if (lastC.marginDiff > 500 && instSummary.f1d < -300 && instSummary.t1d <= 0) {
@@ -1042,7 +1736,7 @@
           }
 
           // ============================================================================
-          // 📊 5. 深度財報四大維度抓取引擎 (完整復原 startD3Years 1180天，確保 YoY 與 8 季財報完整無缺)
+          // 📊 5. 深度財報四大維度抓取引擎 (1180天 完整 8 季與 12 個月 YoY)
           // ============================================================================
           if (isETF) {
             const etfInfo = ETF_FUNDAMENTAL_DB[cleanCode] || {
@@ -1128,7 +1822,6 @@
                 if (t === "Inventories" || t === "Inventory" || orig.includes("存貨")) {
                   if (!bsMap[d].Inventory || v > bsMap[d].Inventory) bsMap[d].Inventory = v;
                 }
-                // 同時支援「合約負債」與「預收款項/預收貨款」科目，解決部分公司合約負債顯示空白的問題
                 if (
                   t.includes("ContractLiabilities") ||
                   t.includes("AdvanceReceipts") ||
@@ -1181,7 +1874,6 @@
                 };
               }).filter(q => q.eps !== null || q.revB !== null || q.invB !== null);
 
-              // 使用 qLabel (例如 2026Q2 對比 2025Q2) 精準匹配去年同季與上一季，避免跳季造成 YoY 空白
               const enrichedQuarters = rawQuarters.map((q, idx) => {
                 const prevQ = idx >= 1 ? rawQuarters[idx - 1] : null;
                 const curYear = parseInt(q.qLabel.slice(0, 4), 10);
@@ -1236,9 +1928,7 @@
             };
           }
 
-          // ============================================================================
-          // 📰 6. 恢復並強化 Google News 最新個股相關新聞抓取 (最多顯示 5 則即時新聞 + 3 大直達入口)
-          // ============================================================================
+          // 📰 6. Google News 最新個股相關新聞抓取
           const queryStockName = fetchedName || BUILTIN_STOCK_DIR[cleanCode] || cleanCode;
           const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanCode + " " + queryStockName)}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant`;
           const newsJson = await safeFetchJson(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`, 6500);
@@ -1250,7 +1940,6 @@
             }));
           }
 
-          // 若 RSS 轉換偶發限流，提供 4 條高實用度個股新聞與法說會直達連結，確保絕不只剩 1 條
           if (!newsList || newsList.length === 0) {
             newsList = [
               {
@@ -1311,10 +2000,11 @@
             balanceNote: balanceNote || "尚無存貨與合約負債明細",
             financialDetails: finDetails,
             chipDetails,
+            exitMetrics: nextExitMetrics,
             newsItems: newsList,
             fundamentalNote: isETF
               ? (ETF_FUNDAMENTAL_DB[cleanCode]?.peText || `已完成 ${cleanCode} ${finalName} 淨值與均線位階同步。`)
-              : `已同步 ${cleanCode} ${finalName} 大數據籌碼(近一月法人/集中度/TWT93U借券賣出)與四大深度財報。`,
+              : `已同步 ${cleanCode} ${finalName} 大數據籌碼(近一月法人/集中度/TWT93U借券賣出)、6大逃命警訊與四大深度財報。`,
             lastSyncedAt: `${nowTimeStr} 同步完成`,
             syncSource: sourceLabel || "TWSE/FinMind 官方數據引擎"
           };
@@ -1332,13 +2022,14 @@
       const handlePushToCloud = async () => {
         const targetUrl = cloudUrl.trim();
         if (!targetUrl) {
-          return alert("⚠️ 請先在下方【Google Sheets 跨裝置雲端同步中心】貼上您的 Google Apps Script 網址！");
+          setSyncBannerMsg("⚠️ 請先在下方【Google Sheets 跨裝置雲端同步中心】貼上您的 Google Apps Script 網址！");
+          return;
         }
         setIsCloudPushing(true);
         setSyncBannerMsg("☁️ 正在將所有帳號、庫存明細與大數據籌碼/財報上傳至 Google Sheets 雲端資料庫...");
         try {
           const payload = JSON.stringify({
-            version: "4.0.3",
+            version: "4.1.0",
             updatedAt: new Date().toISOString(),
             accounts,
             stocks
@@ -1355,8 +2046,7 @@
             throw new Error("API 回傳狀態異常");
           }
         } catch (err) {
-          alert("⚠️ 雲端上傳失敗！請確認 Google Apps Script 網址是否正確。");
-          setSyncBannerMsg(null);
+          setSyncBannerMsg("⚠️ 雲端上傳失敗！請確認 Google Apps Script 網址是否正確。");
         } finally {
           setIsCloudPushing(false);
         }
@@ -1365,7 +2055,8 @@
       const handlePullFromCloud = async () => {
         const targetUrl = cloudUrl.trim();
         if (!targetUrl) {
-          return alert("⚠️ 請先在下方【Google Sheets 跨裝置雲端同步中心】貼上您的 Google Apps Script 網址！");
+          setSyncBannerMsg("⚠️ 請先在下方【Google Sheets 跨裝置雲端同步中心】貼上您的 Google Apps Script 網址！");
+          return;
         }
         setIsCloudPulling(true);
         setSyncBannerMsg("☁️ 正在從 Google Sheets 雲端資料庫下載最新帳號與庫存明細...");
@@ -1384,12 +2075,10 @@
             setActiveAccountId("ALL");
             setSyncBannerMsg(`✅ 成功從 Google Sheets 雲端下載並還原 ${restored.length} 檔庫存與帳號分類設定！`);
           } else {
-            alert("⚠️ 雲端資料庫目前為空，請先在有資料的裝置點擊「⬆️ 上傳至雲端」！");
-            setSyncBannerMsg(null);
+            setSyncBannerMsg("⚠️ 雲端資料庫目前為空，請先在有資料的裝置點擊「⬆️ 上傳至雲端」！");
           }
         } catch (err) {
-          alert("⚠️ 雲端下載失敗！請確認您的 Google Apps Script 網址是否正確。");
-          setSyncBannerMsg(null);
+          setSyncBannerMsg("⚠️ 雲端下載失敗！請確認您的 Google Apps Script 網址是否正確。");
         } finally {
           setIsCloudPulling(false);
         }
@@ -1401,7 +2090,10 @@
       const handleCreateAccount = (e) => {
         e.preventDefault();
         const trimmed = newAccountName.trim();
-        if (!trimmed) return alert("請輸入新帳號或分類名稱！");
+        if (!trimmed) {
+          setSyncBannerMsg("⚠️ 請輸入新帳號或分類名稱！");
+          return;
+        }
         const newId = "acc_" + Date.now();
         setAccounts(prev => [...prev, { id: newId, name: trimmed }]);
         setActiveAccountId(newId);
@@ -1418,19 +2110,15 @@
       };
 
       const handleDeleteAccount = (accId, accName) => {
-        if (accounts.length <= 1) return alert("系統至少需保留一個預設帳號！");
-        const fallbackAcc = accounts.find(a => a.id !== accId) || accounts[0];
-        const countInAcc = stocks.filter(s => s.accountId === accId).length;
-        const msg = countInAcc > 0
-          ? `確定要刪除帳號【${accName}】嗎？\n該帳號內的 ${countInAcc} 檔股票將自動移轉至【${fallbackAcc.name}】。`
-          : `確定要刪除帳號【${accName}】嗎？`;
-
-        if (window.confirm(msg)) {
-          setStocks(prev => prev.map(s => (s.accountId === accId ? { ...s, accountId: fallbackAcc.id } : s)));
-          setAccounts(prev => prev.filter(a => a.id !== accId));
-          if (activeAccountId === accId) setActiveAccountId("ALL");
-          setSyncBannerMsg(`🗑️ 已刪除帳號分類【${accName}】`);
+        if (accounts.length <= 1) {
+          setSyncBannerMsg("⚠️ 系統至少需保留一個預設帳號！");
+          return;
         }
+        const fallbackAcc = accounts.find(a => a.id !== accId) || accounts[0];
+        setStocks(prev => prev.map(s => (s.accountId === accId ? { ...s, accountId: fallbackAcc.id } : s)));
+        setAccounts(prev => prev.filter(a => a.id !== accId));
+        if (activeAccountId === accId) setActiveAccountId("ALL");
+        setSyncBannerMsg(`🗑️ 已刪除帳號分類【${accName}】（原持股已自動移轉至【${fallbackAcc.name}】）`);
       };
 
       const getAccountName = (accId) => {
@@ -1444,7 +2132,7 @@
       // ============================================================================
       const handleExportBackupFile = () => {
         try {
-          const backupPayload = { version: "4.0.3", exportedAt: new Date().toISOString(), accounts, stocks };
+          const backupPayload = { version: "4.1.0", exportedAt: new Date().toISOString(), accounts, stocks, marketFilter };
           const blob = new Blob([JSON.stringify(backupPayload, null, 2)], { type: "application/json;charset=utf-8" });
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
@@ -1457,7 +2145,7 @@
           URL.revokeObjectURL(url);
           setSyncBannerMsg(`✅ 已成功下載備份檔 (台股多帳號風控備份_${dateTag}.json)！`);
         } catch (err) {
-          alert("匯出備份檔失敗：" + err.message);
+          setSyncBannerMsg(`⚠️ 匯出備份檔失敗：${err.message}`);
         }
       };
 
@@ -1475,8 +2163,12 @@
             }
             const parsed = JSON.parse(content);
             if (Array.isArray(parsed?.accounts) && parsed.accounts.length > 0) setAccounts(parsed.accounts);
+            if (parsed?.marketFilter) setMarketFilter(prev => ({ ...prev, ...parsed.marketFilter }));
             const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.stocks) ? parsed.stocks : null);
-            if (!rawList || rawList.length === 0) return alert("⚠️ 備份檔案格式不正確！");
+            if (!rawList || rawList.length === 0) {
+              setSyncBannerMsg("⚠️ 備份檔案格式不正確！");
+              return;
+            }
             const restored = rawList.map((it, idx) => normalizeStockItem(it, idx));
             setStocks(restored);
             setSelectedStockId(restored[0].id);
@@ -1484,7 +2176,7 @@
             setActiveAccountId("ALL");
             setSyncBannerMsg(`✅ 成功從備份檔還原帳號分類與 ${restored.length} 檔庫存部位！`);
           } catch (err) {
-            alert("⚠️ 讀取備份檔失敗！");
+            setSyncBannerMsg("⚠️ 讀取備份檔失敗！");
           } finally {
             event.target.value = "";
           }
@@ -1501,7 +2193,8 @@
         if (BUILTIN_STOCK_DIR[q] || stockDict[q]) {
           return { code: q, name: BUILTIN_STOCK_DIR[q] || stockDict[q] };
         }
-        if (/^[0-9A-Z]{4,6}$/.test(q)) {
+        // 純數字或英數代號（含輸入一半的 1~3 碼）絕不把代號當成中文名稱！
+        if (/^[0-9][0-9A-Z]{0,5}$/.test(q)) {
           return { code: q, name: stockDict[q] || BUILTIN_STOCK_DIR[q] || "" };
         }
         for (const [codeKey, nameVal] of Object.entries(stockDict)) {
@@ -1510,18 +2203,19 @@
         for (const [codeKey, nameVal] of Object.entries(BUILTIN_STOCK_DIR)) {
           if (nameVal === q || nameVal.includes(q)) return { code: codeKey, name: nameVal };
         }
-        return { code: q, name: q };
+        return { code: q, name: "" };
       };
 
       const handleStockLookupSubmit = async (e) => {
         if (e) e.preventDefault();
         const resolved = resolveStockCodeFromInput(lookupQuery);
         if (!resolved || !resolved.code) {
-          return alert("請輸入欲查詢的「股票代號 (如 2330)」或「股票名稱 (如 台積電)」！");
+          setSyncBannerMsg("⚠️ 請輸入欲查詢的「股票代號 (如 2330)」或「股票名稱 (如 台積電)」！");
+          return;
         }
 
         setIsLookingUp(true);
-        setSyncBannerMsg(`🔎 正在查詢【${resolved.code} ${resolved.name || ""}】之 K 線均線、近一月法人/籌碼集中度、TWT93U借券賣出、新聞與完整三年財報...`);
+        setSyncBannerMsg(`🔎 正在查詢【${resolved.code} ${resolved.name || ""}】之 K 線均線、6大逃命警訊、近一月法人/集中度、TWT93U借券賣出與完整三年財報...`);
 
         try {
           const tempTemplate = normalizeStockItem({
@@ -1560,31 +2254,50 @@
       const handleAddLookupToPortfolio = () => {
         if (!lookupStock) return;
         const targetAcc = activeAccountId !== "ALL" ? activeAccountId : accounts[0]?.id;
-        const costStr = window.prompt(`請輸入【${lookupStock.code} ${lookupStock.name}】的買入平均成本 (預設為最新收盤價 ${lookupStock.todayClose} 元)：`, String(lookupStock.todayClose));
-        if (costStr === null) return;
-        const lotsStr = window.prompt(`請輸入持有張數：`, "1");
-        if (lotsStr === null) return;
+        const cleanCode = String(lookupStock.code || "").trim().toUpperCase();
+        const existing = stocks.find(s => s.accountId === targetAcc && String(s.code).trim().toUpperCase() === cleanCode);
 
-        const newId = `${lookupStock.code}_${Date.now()}`;
+        if (existing) {
+          const addLots = 1;
+          const addCost = safeNum(lookupStock.todayClose, existing.avgCost);
+          const oldLots = safeNum(existing.lots, 0);
+          const oldCost = safeNum(existing.avgCost, 0);
+          const mergedLots = Number((oldLots + addLots).toFixed(4));
+          const mergedAvgCost = mergedLots > 0 ? Number(((oldLots * oldCost + addLots * addCost) / mergedLots).toFixed(2)) : addCost;
+          setStocks(prev => prev.map(s => s.id === existing.id ? {
+            ...s,
+            lots: mergedLots,
+            avgCost: mergedAvgCost,
+            prevHigh: Math.max(safeNum(s.prevHigh, 0), mergedAvgCost, safeNum(lookupStock.todayClose, 0))
+          } : s));
+          setSelectedStockId(existing.id);
+          setInspectMode("portfolio");
+          setIsEditDrawerOpen(true);
+          setSyncBannerMsg(`✅ 【${cleanCode} ${existing.name}】已存在於「${getAccountName(targetAcc)}」，已自動合併張數為 ${mergedLots} 張、加權均價 ${mergedAvgCost} 元！`);
+          return;
+        }
+
+        const newId = `${cleanCode}_${Date.now()}`;
         const newEntry = normalizeStockItem({
           ...lookupStock,
           id: newId,
           accountId: targetAcc,
-          avgCost: safeNum(costStr, lookupStock.todayClose),
-          lots: safeNum(lotsStr, 1)
+          avgCost: lookupStock.todayClose,
+          lots: 1
         });
 
         setStocks(prev => [...prev, newEntry]);
         setSelectedStockId(newId);
         setInspectMode("portfolio");
-        setSyncBannerMsg(`✅ 已將【${newEntry.code} ${newEntry.name}】加入「${getAccountName(targetAcc)}」庫存！`);
+        setIsEditDrawerOpen(true);
+        setSyncBannerMsg(`✅ 已將【${newEntry.code} ${newEntry.name}】加入「${getAccountName(targetAcc)}」庫存（可在微調列修改成本與張數）！`);
       };
 
       const handleSyncSingleStock = async (stockItem, e) => {
         if (e) e.stopPropagation();
         if (!stockItem) return;
         setFetchingIds(prev => ({ ...prev, [stockItem.id]: true }));
-        setSyncBannerMsg(`⏳ 正在聯網抓取【${stockItem.code} ${stockItem.name || ""}】近一月三大法人、1/5/10/20日集中度、TWT93U借券賣出、新聞與完整8季財報...`);
+        setSyncBannerMsg(`⏳ 正在聯網抓取【${stockItem.code} ${stockItem.name || ""}】6大逃命警訊指標、近一月法人、TWT93U借券賣出、新聞與完整8季財報...`);
 
         try {
           const updated = await fetchSingleStockMarketData(stockItem);
@@ -1593,7 +2306,7 @@
           } else {
             setStocks(prev => prev.map(s => (s.id === stockItem.id ? updated : s)));
           }
-          setSyncBannerMsg(`✅ 【${updated.code} ${updated.name}】官方籌碼、借券餘額、新聞與完整 8 季財報更新完成！`);
+          setSyncBannerMsg(`✅ 【${updated.code} ${updated.name}】6大逃命警訊、官方籌碼、借券餘額與完整 8 季財報更新完成！`);
         } catch (err) {
           setSyncBannerMsg(`⚠️ 【${stockItem.code}】部分 API 連線逾時，請稍後再試或填入免費 FinMind Token。`);
         } finally {
@@ -1615,10 +2328,14 @@
 
         setIsSyncingAll(true);
         try {
+          // 先同步一次大盤 TAIEX 20MA 濾網（供全部持股共用）
+          await handleSyncMarketTaiex(true);
+          await sleepMs(400);
+
           for (let i = 0; i < targetList.length; i++) {
             const item = targetList[i];
             setSyncProgressText(`(${i + 1}/${targetList.length}) ${item.code}`);
-            setSyncBannerMsg(`⏳ 正在逐檔安全同步 (${i + 1}/${targetList.length})：【${item.code} ${item.name || ""}】股價、法人、借券、新聞與完整財報...`);
+            setSyncBannerMsg(`⏳ 正在逐檔安全同步 (${i + 1}/${targetList.length})：【${item.code} ${item.name || ""}】6大逃命警訊、股價、法人、借券與財報...`);
             setFetchingIds(prev => ({ ...prev, [item.id]: true }));
 
             const updated = await fetchSingleStockMarketData(item);
@@ -1629,9 +2346,9 @@
               await sleepMs(450);
             }
           }
-          setSyncBannerMsg(`✅ 全部 (${targetList.length} 檔) 官方籌碼、借券賣出、新聞與四大深度財報已同步完畢！`);
+          setSyncBannerMsg(`✅ 全部 (${targetList.length} 檔) 大盤濾網、6大逃命警訊、官方籌碼、借券賣出與深度財報已同步完畢！`);
         } catch (err) {
-          setSyncBannerMsg(`⚠️ 批量同步過程發生網路異常，已保留成功更新的個股。`);
+          setSyncBannerMsg("⚠️ 批量同步過程發生網路異常，已保留成功更新的個股。");
         } finally {
           setIsSyncingAll(false);
           setSyncProgressText("");
@@ -1646,15 +2363,59 @@
         const avgCostNum = safeNum(newForm.avgCost, 0);
         const lotsNum = safeNum(newForm.lots, 1);
         if (!cleanCode || avgCostNum <= 0) {
-          alert("請輸入有效的「股票代號」與「平均成本」！");
+          setSyncBannerMsg("⚠️ 請輸入有效的「股票代號」與「平均成本」！");
           return;
         }
 
         const matchedName = BUILTIN_STOCK_DIR[cleanCode] || stockDict[cleanCode] || newForm.name.trim() || resolved?.name || "";
         const initHigh = safeNum(newForm.prevHigh, 0) > 0 ? safeNum(newForm.prevHigh, avgCostNum) : avgCostNum;
-        const newId = `${cleanCode}_${Date.now()}`;
         const targetAccId = newForm.accountId || (activeAccountId !== "ALL" ? activeAccountId : accounts[0]?.id);
 
+        // 若同帳號已有相同股號，自動合併張數與加權平均成本，不重複新增列
+        const existingSameStock = stocks.find(
+          s => s.accountId === targetAccId && String(s.code).trim().toUpperCase() === cleanCode
+        );
+
+        if (existingSameStock) {
+          const oldLots = safeNum(existingSameStock.lots, 0);
+          const oldCost = safeNum(existingSameStock.avgCost, 0);
+          const mergedLots = Number((oldLots + lotsNum).toFixed(4));
+          const mergedAvgCost = mergedLots > 0
+            ? Number(((oldLots * oldCost + lotsNum * avgCostNum) / mergedLots).toFixed(2))
+            : avgCostNum;
+          const mergedPrevHigh = Math.max(safeNum(existingSameStock.prevHigh, 0), initHigh, mergedAvgCost);
+
+          const updatedExisting = {
+            ...existingSameStock,
+            lots: mergedLots,
+            avgCost: mergedAvgCost,
+            prevHigh: mergedPrevHigh,
+            stopLossPct: safeNum(newForm.stopLossPct, existingSameStock.stopLossPct),
+            stopMaType: newForm.stopMaType || existingSameStock.stopMaType,
+            stopLogicMode: newForm.stopLogicMode || existingSameStock.stopLogicMode
+          };
+
+          setStocks(prev => prev.map(s => (s.id === existingSameStock.id ? updatedExisting : s)));
+          setSelectedStockId(existingSameStock.id);
+          setInspectMode("portfolio");
+          setIsAddModalOpen(false);
+          setNewForm(prev => ({
+            ...prev, code: "", name: "", lots: 1, avgCost: "", prevHigh: ""
+          }));
+
+          setFetchingIds(prev => ({ ...prev, [existingSameStock.id]: true }));
+          setSyncBannerMsg(`✅ 偵測到【${cleanCode} ${existingSameStock.name}】已在同帳號庫存中，已自動合併為 ${mergedLots} 張、加權均價 ${mergedAvgCost} 元，正在更新最新報價...`);
+          try {
+            const syncedStock = await fetchSingleStockMarketData(updatedExisting);
+            setStocks(prev => prev.map(s => (s.id === existingSameStock.id ? syncedStock : s)));
+            setSyncBannerMsg(`✅ 【${syncedStock.code} ${syncedStock.name}】已合併完成（${mergedLots} 張 / 均價 ${mergedAvgCost} 元）並同步最新籌碼與警訊！`);
+          } finally {
+            setFetchingIds(prev => ({ ...prev, [existingSameStock.id]: false }));
+          }
+          return;
+        }
+
+        const newId = `${cleanCode}_${Date.now()}`;
         const draftStock = normalizeStockItem({
           id: newId,
           accountId: targetAccId,
@@ -1682,11 +2443,11 @@
         }));
 
         setFetchingIds(prev => ({ ...prev, [newId]: true }));
-        setSyncBannerMsg(`⏳ 已新增【${cleanCode} ${matchedName}】，正在自動抓取大數據籌碼、新聞與四大財報...`);
+        setSyncBannerMsg(`⏳ 已新增【${cleanCode} ${matchedName}】，正在自動抓取 6大逃命警訊、籌碼與財報...`);
         try {
           const syncedStock = await fetchSingleStockMarketData(draftStock);
           setStocks(prev => prev.map(s => (s.id === newId ? syncedStock : s)));
-          setSyncBannerMsg(`✅ 【${syncedStock.code} ${syncedStock.name}】全套大數據籌碼、新聞與財報抓取完成！`);
+          setSyncBannerMsg(`✅ 【${syncedStock.code} ${syncedStock.name}】全套大數據與 6 大逃命警訊抓取完成！`);
         } finally {
           setFetchingIds(prev => ({ ...prev, [newId]: false }));
         }
@@ -1694,16 +2455,161 @@
 
       const handleDeleteStock = (id, code, name, e) => {
         if (e) e.stopPropagation();
-        if (window.confirm(`確定要從庫存風控儀表板中刪除【${code} ${name}】嗎？`)) {
-          setStocks(prev => {
-            const next = prev.filter(s => s.id !== id);
-            if (selectedStockId === id && next.length > 0) {
-              setSelectedStockId(next[0].id);
-            }
-            return next;
-          });
-          setSyncBannerMsg(`🗑️ 已刪除庫存【${code} ${name}】`);
+        setStocks(prev => {
+          const next = prev.filter(s => s.id !== id);
+          if (selectedStockId === id && next.length > 0) {
+            setSelectedStockId(next[0].id);
+          }
+          return next;
+        });
+        setSyncBannerMsg(`🗑️ 已刪除庫存【${code} ${name}】`);
+      };
+
+      // ============================================================================
+      // 🚨 6 大逃命警訊 × 紅黃綠燈核心評估函式
+      // ============================================================================
+      const evaluateExitAlarm = (s, updatedHigh, ma10, ma20, avgCost, todayClose, mktFilter) => {
+        const em = s.exitMetrics || {};
+        const cd = s.chipDetails || {};
+        const ms = cd.marginSblSummary || {};
+        const is = cd.instSummary || {};
+
+        const volRatio20 = safeNum(em.volRatio20, 1.0);
+        const dayChangePct = safeNum(em.dayChangePct, 0);
+        const upperShadowRatio = safeNum(em.upperShadowRatio, 0);
+        const high20d = Math.max(safeNum(em.high20d, 0), updatedHigh, todayClose);
+        const drawdown20d = high20d > 0 ? ((todayClose - high20d) / high20d) * 100 : 0;
+
+        // 1. 高檔爆量滯漲
+        const sig1 = volRatio20 >= EXIT_ALARM_CFG.volRatioThreshold && (
+          dayChangePct < EXIT_ALARM_CFG.stallGainMaxPct ||
+          upperShadowRatio >= EXIT_ALARM_CFG.upperShadowRatio ||
+          Boolean(s.longBlackBreakMA5)
+        );
+
+        // 2. 法人連賣＋融資接盤
+        const foreignSellStreak = safeNum(em.foreignSellStreak, 0);
+        const instTotalSellStreak = safeNum(em.instTotalSellStreak, 0);
+        const marginUsagePct = safeNum(em.marginUsagePct, 0);
+        const marginDiff3d = safeNum(em.marginDiff3d, 0);
+        const instSelling = foreignSellStreak >= EXIT_ALARM_CFG.instConsecutiveSellDays ||
+          instTotalSellStreak >= EXIT_ALARM_CFG.instConsecutiveSellDays ||
+          Boolean(s.vetoMarginSpikeForeignSell);
+        const retailLeveraging = marginUsagePct >= EXIT_ALARM_CFG.marginUsageWarningPct ||
+          marginDiff3d > 0 ||
+          safeNum(ms.marginDiff20d, 0) > 0;
+        const sig2 = (instSelling && retailLeveraging) || Boolean(s.vetoMarginSpikeForeignSell);
+
+        // 3. 借券賣出異常放大 (TWT93U)
+        const sblIncDays5d = safeNum(em.sblIncDays5d, 0);
+        const sblSellBal = safeNum(ms.sblShortSellBal, 0);
+        const marginBal = safeNum(ms.marginBal, 0);
+        const sblToMarginRatio = marginBal > 0 ? sblSellBal / marginBal : 0;
+        const sig3 = sblIncDays5d >= EXIT_ALARM_CFG.sblMinIncreaseDays ||
+          (sblSellBal > 0 && marginBal > 0 && sblToMarginRatio >= EXIT_ALARM_CFG.sblToMarginAlertRatio);
+
+        // 4. 關鍵均線破位＋月線扣抵轉壓
+        const belowMa10Days = safeNum(em.belowMa10Days, 0);
+        const ma20DeductPrice = safeNum(em.ma20DeductPrice, 0);
+        const ma20Pressure = ma20 > 0 && todayClose < ma20 && ma20DeductPrice > todayClose;
+        const sig4 = belowMa10Days >= EXIT_ALARM_CFG.maBreakConfirmDays ||
+          ma20Pressure ||
+          drawdown20d <= -EXIT_ALARM_CFG.drawdownFromHighPct;
+
+        // 5. 利多不漲（見光死）
+        const latestRevYoY = s.financialDetails?.monthlyRevenues?.[0]?.yoy;
+        const revGoodButDrop = latestRevYoY !== null && latestRevYoY !== undefined && Number(latestRevYoY) >= 20 && dayChangePct <= EXIT_ALARM_CFG.newsDumpDropPct;
+        const sig5 = Boolean(em.isOpenHighDump) || Boolean(s.manualGoodNewsSelloff) || revGoodButDrop;
+
+        // 6. 總經與大盤系統紅燈（含美債10Y >= 5%、VIX >= 30、大盤破月線、費半重挫）
+        const soxCrash = safeNum(mktFilter.soxChangePct, 0) <= EXIT_ALARM_CFG.soxDropThresholdPct;
+        const us10yHigh = safeNum(mktFilter.us10yYield, 0) >= EXIT_ALARM_CFG.us10yDangerPct;
+        const vixHigh = safeNum(mktFilter.vixIndex, 0) >= EXIT_ALARM_CFG.vixDangerLevel;
+        const sig6 = Boolean(mktFilter.taiexBelowMa20) || soxCrash || us10yHigh || vixHigh || Boolean(s.sectorLeaderLimitDown);
+
+        const signals = [
+          {
+            id: "vol_stall",
+            name: "1. 高檔爆量滯漲",
+            triggered: sig1,
+            metric: `量比 ${volRatio20.toFixed(2)}x｜漲跌 ${fmtSignNum(dayChangePct, 1)}`,
+            detail: sig1 ? "量能逾 20 日均量 2 倍卻收黑或留長上影，疑似主力倒貨換手。" : "量價結構正常，未見高檔爆量滯漲。"
+          },
+          {
+            id: "inst_margin",
+            name: "2. 法人連賣＋融資接盤",
+            triggered: sig2,
+            metric: `外資連賣 ${foreignSellStreak} 日｜融資使用率 ${marginUsagePct.toFixed(1)}%`,
+            detail: sig2 ? `法人連賣且散戶融資維持高檔（近3日 ${fmtSignInt(marginDiff3d, "張")}），籌碼發散。` : "未見法人連賣搭配融資接盤發散結構。"
+          },
+          {
+            id: "sbl_surge",
+            name: "3. 借券賣出異常放大",
+            triggered: sig3,
+            metric: `借券賣出 ${sblSellBal.toLocaleString()} 張｜近5日增 ${sblIncDays5d} 天`,
+            detail: sig3 ? `機構空單／對沖升溫（借券/融資比 ${(sblToMarginRatio * 100).toFixed(0)}%）。` : "借券賣出餘額變化溫和。"
+          },
+          {
+            id: "ma_break",
+            name: "4. 關鍵均線破位",
+            triggered: sig4,
+            metric: `距高點 ${drawdown20d.toFixed(1)}%｜破10MA ${belowMa10Days} 日`,
+            detail: sig4 ? `短中期均線轉弱（10MA ${fmtNum(ma10)} / 20MA ${fmtNum(ma20)}）。` : "仍守穩均線且高點回檔在 5% 內。"
+          },
+          {
+            id: "news_dump",
+            name: "5. 利多不漲（見光死）",
+            triggered: sig5,
+            metric: s.manualGoodNewsSelloff ? "手動標記利多收黑" : em.isOpenHighDump ? "開高走低長黑" : revGoodButDrop ? "營收大增卻重挫" : "無異常",
+            detail: sig5 ? "利多出爐後股價不漲反跌，慎防大戶趁利多出貨。" : "未偵測到明顯利多見光死走勢。"
+          },
+          {
+            id: "market_sys",
+            name: "6. 總經與大盤系統紅燈",
+            triggered: sig6,
+            metric: `美債10Y ${safeNum(mktFilter.us10yYield, 0).toFixed(2)}%｜VIX ${safeNum(mktFilter.vixIndex, 0).toFixed(1)}｜費半 ${fmtSignNum(mktFilter.soxChangePct, 1)}`,
+            detail: sig6 ? "觸發總經高利率(10Y≥5%)、VIX≥30、大盤破月線、費半重挫或族群龍頭跌停，應降低整體持股水位。" : "總經利率、大盤月線與族群環境尚穩。"
+          }
+        ];
+
+        const score = signals.filter(x => x.triggered).length;
+        const stopCandidates = [
+          ma10 > 0 ? ma10 : 0,
+          high20d > 0 ? high20d * (1 - EXIT_ALARM_CFG.drawdownFromHighPct / 100) : 0,
+          avgCost > 0 ? avgCost * 0.94 : 0
+        ].filter(v => v > 0);
+        const rawStop = stopCandidates.length ? Math.max(...stopCandidates) : todayClose * 0.95;
+
+        let level = "GREEN";
+        let badgeText = "🟢 綠燈正常";
+        let directive = "趨勢與籌碼尚穩，依原定移動停利紀律續抱。";
+        if (score === 1) {
+          level = "YELLOW";
+          badgeText = "🟡 黃燈警戒";
+          directive = `立刻停止加碼，將群益 OCO 停損／停利拉緊至 ${rawStop >= todayClose ? "市價警戒" : fmtNum(rawStop, 1) + " 元"}。`;
+        } else if (score === 2) {
+          level = "ORANGE";
+          badgeText = "🟠 橘燈減碼";
+          directive = `籌碼明顯鬆動，隔日開盤先強制減碼 1/2，剩餘部位設 OCO 市價停損。`;
+        } else if (score >= 3) {
+          level = "RED";
+          badgeText = "🔴 紅燈清倉";
+          directive = "多項逃命警訊共振！隔日開盤無條件市價清倉收回現金，絕不攤平、不看基本面等反彈。";
         }
+
+        const ocoDisplay = level === "RED" || rawStop >= todayClose ? "市價清倉" : `${rawStop.toFixed(1)} 元`;
+        const triggeredNames = signals.filter(x => x.triggered).map(x => `${x.name}(${x.metric})`).join("；") || "無異常";
+
+        return {
+          score,
+          maxScore: 6,
+          level,
+          badgeText,
+          directive,
+          ocoDisplay,
+          signals,
+          promptLine: `${badgeText} (${score}/6)｜觸發：${triggeredNames}｜機械化處置：${directive}`
+        };
       };
 
       // ============================================================================
@@ -1919,6 +2825,9 @@
           trendPatternColor = "text-emerald-400";
         }
 
+        // 🚨 整合計算 6 大逃命警訊紅黃綠燈
+        const exitAlarm = evaluateExitAlarm(s, updatedHigh, ma10, ma20, avgCost, todayClose, marketFilter);
+
         return {
           ...s,
           ma5,
@@ -1962,6 +2871,7 @@
           fundScore,
           sectorScore,
           totalScore,
+          exitAlarm,
           bigDataPrediction: {
             upProb,
             downProb,
@@ -1972,14 +2882,16 @@
         };
       };
 
+      const macroAllocation = useMemo(() => computeMacroAllocation(marketFilter), [marketFilter]);
+
       const evaluatedStocks = useMemo(() => {
         return stocks.map((rawItem, idx) => evaluateSingleStock(rawItem, idx));
-      }, [stocks]);
+      }, [stocks, marketFilter]);
 
       const evaluatedLookupStock = useMemo(() => {
         if (!lookupStock) return null;
         return evaluateSingleStock(lookupStock, 999);
-      }, [lookupStock]);
+      }, [lookupStock, marketFilter]);
 
       const filteredStocks = useMemo(() => {
         if (activeAccountId === "ALL") return evaluatedStocks;
@@ -1992,13 +2904,17 @@
         const totalPnL = totalMarketVal - totalCost;
         const totalPnLPct = totalCost > 0 ? (totalPnL / totalCost) * 100 : 0;
         const stopLossCount = filteredStocks.filter(s => s.actionBadgeType === "stop_loss").length;
+        const redAlarmCount = filteredStocks.filter(s => s.exitAlarm?.level === "RED").length;
+        const orangeAlarmCount = filteredStocks.filter(s => s.exitAlarm?.level === "ORANGE").length;
         return {
           count: filteredStocks.length,
           totalCost,
           totalMarketVal,
           totalPnL,
           totalPnLPct,
-          stopLossCount
+          stopLossCount,
+          redAlarmCount,
+          orangeAlarmCount
         };
       }, [filteredStocks]);
 
@@ -2010,7 +2926,7 @@
       }, [inspectMode, evaluatedLookupStock, filteredStocks, evaluatedStocks, selectedStockId]);
 
       // ============================================================================
-      // 🤖 功能 3：個股分析連結 Gemini (生成量化投資風險控管完整指令 + 頁內 API 直連)
+      // 🤖 功能 3：個股分析連結 Gemini (整合 6 大逃命警訊燈號)
       // ============================================================================
       const buildGeminiRiskOfficerPrompt = (targetList, titleLabel) => {
         const stockDataBlocks = targetList.map((s, idx) => {
@@ -2018,6 +2934,7 @@
 - **持有部位**：${s.lots} 張｜**平均成本**：${fmtNum(s.avgCost)} 元｜**操作屬性**：${s.mode === "short" ? "短線" : "波段"}
 - **最新報價**：今日收盤 ${fmtNum(s.todayClose)} 元｜今日最高 ${fmtNum(s.todayHigh)} 元｜期間最高價 ${fmtNum(s.updatedHigh)} 元
 - **帳面損益**：${s.pnlPct >= 0 ? "+" : ""}${fmtNum(s.pnlPct)}% (${s.unrealizedPnL >= 0 ? "+" : ""}${s.unrealizedPnL.toLocaleString()} 元)
+- **🚨 6 大逃命警訊紅黃綠燈**：${s.exitAlarm?.promptLine || "尚無"}
 - **設定風控規則**：資金停損 -${s.customLossPct}% (${fmtNum(s.hardStopPriceByCost)}元)｜搭配均線：${s.baseMALabel}｜目前防守底線：${fmtNum(s.defenseLinePrice)} 元 (${s.defenseLineLabel})｜系統初步判定：${s.actionCommand} (${s.actionReason})
 - **技術面均線**：5MA=${fmtNum(s.ma5)}｜10MA=${fmtNum(s.ma10)}｜20MA(月線)=${fmtNum(s.ma20)}｜60MA(季線)=${fmtNum(s.ma60)}
 - **籌碼面實時數據**：
@@ -2038,35 +2955,19 @@
 2. 先算後寫（精準驗算）：
    - 帳面損益(%) = (今日收盤價 - 平均成本) / 平均成本 * 100%
    - 更新期間最高價 = Max(原期間最高價, 今日最高價/收盤價)
-3. 拒絕基本面凹單：只要觸發技術面或資金面停損條件，無論該公司基本面多好、新聞多利多，一律強制下達【🚨 停損】或【💰 停利】指令。
-
-# 風控與紀律演算法 (Risk Management Algorithm)
-1. 硬性停損線 (Hard Stop-Loss)：
-   - 資金面：依我設定之停損%數（預設波段 -8% ~ -10%，短線 -5%）。
-   - 技術面：收盤價跌破「20MA（月線）」（短線看 10MA）且超過 3% 或連續兩日站不回。
-   - 計算公式：預設停損價 = Max(平均成本 * (1 - 停損%), 當日20MA價位)。
-2. 動態移動停利 (Trailing Take-Profit)：
-   - 啟動條件：當 (期間最高價 - 平均成本) / 平均成本 >= +15% 時自動激活。
-   - 觸發條件：收盤價從「期間最高價」回落達 5%（即 期間最高價 * 0.95），或爆量長黑跌破 5MA。
-   - 未滿 15% 時之保護：若獲利曾達 +8% ~ +14%，防守底線自動上移至「平均成本價 + 1%（保本線）」，嚴禁由盈轉虧。
-3. 籌碼敗壞一票否決：
-   - 若出現「融資單日暴增 + 外資/投信同步大賣」或「知名隔日沖券商鎖漲停」，隔日早盤強制啟動【⚠️ 逢高減碼/避險】預警。
-
-# 四維度量化評分權重 (Scoring Rubric - 滿分10分)
-- 籌碼面 (4分)：法人連買/土洋合買 (+2)、資減券增/借券回補/籌碼集中度達標 (+1)、無隔日沖亂場 (+1)。反之扣分。
-- 技術面 (3分)：均線多頭排列 (+1.5)、價漲量增/量縮回測有守 (+1.5)。破線扣分。
-- 基本面與題材 (2分)：營收年增/月增或具主流題材 (+2)。
-- 大盤與族群連動 (1分)：所屬族群為盤面資金焦點 (+1)。
+3. 拒絕基本面凹單：只要觸發技術面、資金面停損或 6 大逃命警訊達紅燈 (>=3 燈)，無論基本面多好一律強制下達【🚨 停損/清倉】指令。
 
 # 輸出格式要求 (Output Format)
 請嚴格按照以下四個區塊輸出：
 ## 📋 一、 個人庫存風控儀表板 (Markdown 表格)
-## 🔍 二、 個股四維度深度診斷
+## 🔍 二、 個股四維度深度診斷 (含 6 大逃命警訊核對)
 ## ⚡ 三、 冷酷風控官的明日操作劇本 (含：紀律當頭棒喝 + 🟢強勢進攻/🟡逢高調節/🔴鐵血停損 三劇本具體價位)
 ## 💾 四、 系統狀態記憶碼 (State Snapshot)
 
 ---
 # 📊 以下為本次待診斷之實時盤後數據 (${titleLabel} - ${todayDateStr})：
+- 總經與大盤濾網：美債10Y殖利率 ${safeNum(marketFilter.us10yYield, 0).toFixed(2)}%｜VIX ${safeNum(marketFilter.vixIndex, 0).toFixed(1)}｜台幣 ${safeNum(marketFilter.usdTwd, 0).toFixed(2)}｜${marketFilter.taiexBelowMa20 ? "🚨 加權指數跌破 20MA" : "🟢 加權指數守穩 20MA"} (${marketFilter.taiexClose || "-"} / 20MA ${marketFilter.taiexMa20 || "-"})｜費半前夜：${fmtSignNum(marketFilter.soxChangePct, 1)}
+- 系統建議整體持股水位上限：**${macroAllocation.maxExposure}%**（保留現金至少 **${macroAllocation.minCashPct}%**，狀態：${macroAllocation.regimeLabel}；原因：${macroAllocation.reasons.join("；")}）
 
 ${stockDataBlocks}`;
       };
@@ -2084,17 +2985,17 @@ ${stockDataBlocks}`;
         setGeminiAiResponse("");
         setGeminiModalOpen(true);
 
-        try {
-          navigator.clipboard.writeText(promptStr);
+        if (safeCopyClipboard(promptStr)) {
           setCopiedType("gemini_prompt");
           setTimeout(() => setCopiedType(null), 3000);
-        } catch (err) {}
+        }
       };
 
       const handleRunDirectGeminiApi = async () => {
         const key = geminiApiKey.trim();
         if (!key) {
-          return alert("⚠️ 請先在下方輸入您的 Gemini API Key，或直接點擊左側「🚀 開啟 Gemini 網頁版貼上分析（免金鑰）」！");
+          setGeminiAiResponse("⚠️ 請先在下方輸入您的 Gemini API Key，或直接點擊左側「🚀 複製指令並開啟 Gemini 貼上分析（免金鑰）」！");
+          return;
         }
         setIsCallingGemini(true);
         setGeminiAiResponse("⏳ 華爾街量化風控官正在透過 Gemini API 進行鐵血審查與推演...");
@@ -2129,10 +3030,16 @@ ${stockDataBlocks}`;
       }, [evaluatedStocks, accounts, todayDateStr]);
 
       const handleParseSnapshot = async () => {
-        if (!snapshotInput.trim()) return alert("請先在輸入框貼上 [狀態更新] 記憶碼！");
+        if (!snapshotInput.trim()) {
+          setSyncBannerMsg("⚠️ 請先在輸入框貼上 [狀態更新] 記憶碼！");
+          return;
+        }
         const regex = /\{(?:帳號:([^,]+),\s*)?([^_,\s]+)_([^,\s]+),\s*張數:([\d.]+),\s*成本:([\d.]+),\s*期間最高:([\d.]+),\s*屬性:(波段|短線)(?:,\s*停損:-?([\d.]+)%\/([A-Za-z0-9]+)(?:\/([A-Za-z]+))?)?\}/g;
         const matches = [...snapshotInput.matchAll(regex)];
-        if (matches.length === 0) return alert("⚠️ 格式解析失敗！");
+        if (matches.length === 0) {
+          setSyncBannerMsg("⚠️ 記憶碼格式解析失敗！");
+          return;
+        }
 
         const nextAccList = [...accounts];
         const findOrCreateAccId = (accNameRaw) => {
@@ -2191,13 +3098,14 @@ ${stockDataBlocks}`;
       const fullMarkdownReport = useMemo(() => {
         const titleScope = activeAccountId === "ALL" ? "全部帳號總覽" : getAccountName(activeAccountId);
         const rows = filteredStocks
-          .map(s => `| ${getAccountName(s.accountId)} | ${s.code} ${s.name} | ${s.lots} | ${fmtNum(s.avgCost)} | ${fmtNum(s.todayClose)} | ${fmtNum(s.updatedHigh)} | ${s.pnlPct >= 0 ? "+" : ""}${fmtNum(s.pnlPct)}% | ${fmtNum(s.defenseLinePrice)} (${s.defenseLineLabel}) | **${s.actionCommand}** (${s.actionSubTag}) |`)
+          .map(s => `| ${getAccountName(s.accountId)} | ${s.code} ${s.name} | ${s.lots} | ${fmtNum(s.avgCost)} | ${fmtNum(s.todayClose)} | ${fmtNum(s.updatedHigh)} | ${s.pnlPct >= 0 ? "+" : ""}${fmtNum(s.pnlPct)}% | ${s.exitAlarm?.badgeText} (${s.exitAlarm?.score}/6) | ${fmtNum(s.defenseLinePrice)} | **${s.actionCommand}** (${s.actionSubTag}) |`)
           .join("\n");
 
         const diagSections = filteredStocks.map(s => {
           const newsMd = (s.newsItems || []).map(n => `    - [${n.title}](${n.link}) (${n.pubDate})`).join("\n");
           const predBullets = (s.bigDataPrediction?.trendBullets || []).map(b => `  * ${b}`).join("\n");
-          return `### 【${getAccountName(s.accountId)}｜${s.code} ${s.name}】— 多空總評分：${fmtNum(s.totalScore, 1)} / 10 分
+          return `### 【${getAccountName(s.accountId)}｜${s.code} ${s.name}】— 多空總評分：${fmtNum(s.totalScore, 1)} / 10 分｜逃命燈號：${s.exitAlarm?.badgeText} (${s.exitAlarm?.score}/6)
+- **🚨 6 大逃命警訊結論**：${s.exitAlarm?.promptLine}
 - **📊 籌碼面大數據透視**：
   * **三大法人(近一月)**：${s.institutionalNote}
   * **籌碼集中度**：${s.branchNote}
@@ -2217,8 +3125,8 @@ ${predBullets}
 
         return `---
 ## 📋 一、 個人庫存風控儀表板 (${titleScope})
-| 帳號分類 | 股號/名稱 | 張數 | 平均成本 | 今日收盤 | 期間最高價 | 帳面損益(%) | 目前防守底線 (觸發價) | 系統強制指令 |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| 帳號分類 | 股號/名稱 | 張數 | 平均成本 | 今日收盤 | 期間最高價 | 帳面損益(%) | 逃命警訊燈號 | 目前防守底線 | 系統強制指令 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 ${rows}
 
 ## 🔍 二、 個股四維度深度診斷 & ⚡ 三、 明日操作劇本
@@ -2249,8 +3157,21 @@ ${diagSections}
         }
       };
 
+      const getExitBadgeStyle = (level) => {
+        switch (level) {
+          case "RED":
+            return "bg-rose-950/90 text-rose-200 border-rose-500 font-black animate-pulse";
+          case "ORANGE":
+            return "bg-orange-950/85 text-orange-200 border-orange-500 font-bold";
+          case "YELLOW":
+            return "bg-amber-950/80 text-amber-200 border-amber-500/70 font-bold";
+          default:
+            return "bg-emerald-950/50 text-emerald-300 border-emerald-500/40 font-semibold";
+        }
+      };
+
       const handleCopyText = (text, type) => {
-        navigator.clipboard.writeText(text);
+        safeCopyClipboard(text);
         setCopiedType(type);
         setTimeout(() => setCopiedType(null), 2000);
       };
@@ -2284,19 +3205,19 @@ ${diagSections}
                 <div className="p-5 overflow-y-auto space-y-4 text-xs">
                   <div className="p-3.5 bg-purple-950/40 border border-purple-500/40 rounded-xl space-y-2">
                     <div className="font-bold text-purple-200 flex items-center justify-between">
-                      <span>✅ 系統已自動將「華爾街量化風控官設定 ＋ 該股最新籌碼/借券/均線/財報實時數據」複製到剪貼簿！</span>
+                      <span>✅ 系統已自動將「華爾街量化風控官設定 ＋ 6 大逃命警訊燈號 ＋ 最新籌碼/借券/財報數據」複製到剪貼簿！</span>
                       {copiedType === "gemini_prompt" && (
                         <span className="px-2 py-0.5 bg-emerald-500 text-slate-950 rounded font-black text-[11px]">已自動複製</span>
                       )}
                     </div>
                     <p className="text-slate-300 leading-relaxed">
                       • <b>方式一（免金鑰，推薦）</b>：點擊下方「🚀 開啟 Gemini 對話視窗」，在 Gemini 貼上（<kbd className="px-1.5 py-0.5 bg-slate-800 rounded">Ctrl+V</kbd>）並送出，即可獲得完整鐵血風控劇本！<br/>
-                      • <b>方式二（頁內直連 API）</b>：在右側填入您的 Gemini API Key，點擊「⚡ 在本頁直接生成 Gemini 診斷報告」。
+                      • <b>方式二（頁內直連 API）</b>：在右側填入您的 Gemini API Key，點擊「⚡ 頁內直接診斷」。
                     </p>
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <button
                         onClick={() => {
-                          navigator.clipboard.writeText(geminiPromptText);
+                          safeCopyClipboard(geminiPromptText);
                           setCopiedType("gemini_prompt");
                           window.open("https://gemini.google.com/app", "_blank");
                         }}
@@ -2342,7 +3263,7 @@ ${diagSections}
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-slate-400 font-semibold">
-                      <span>📜 自動生成之「量化投資風險控管設定 + 個股實時數據」完整指令預覽（可直接修改）：</span>
+                      <span>📜 自動生成之「量化投資風險控管設定 + 6 大逃命警訊 + 個股實時數據」完整指令預覽：</span>
                       <span>字數：{geminiPromptText.length} 字</span>
                     </div>
                     <textarea
@@ -2357,20 +3278,94 @@ ${diagSections}
             </div>
           )}
 
+          {/* 📜 Google Apps Script 後端程式碼複製視窗 (支援 action=macro 直抓真實 ^SOX / ^VIX / FRED DGS10) */}
+          {isGasModalOpen && (
+            <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 md:p-6" onClick={() => setIsGasModalOpen(false)}>
+              <div className="bg-slate-900 border-2 border-sky-500/60 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+                <div className="px-5 py-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg">📜</span>
+                    <h3 className="text-sm md:text-base font-black text-sky-300">
+                      Google Apps Script 後端升級程式碼（庫存備份 ＋ action=macro 直抓真實費半／VIX／美債10Y）
+                    </h3>
+                  </div>
+                  <button
+                    onClick={() => setIsGasModalOpen(false)}
+                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-bold"
+                  >
+                    ✕ 關閉
+                  </button>
+                </div>
+
+                <div className="p-5 overflow-y-auto space-y-3 text-xs">
+                  <div className="bg-indigo-950/35 border border-indigo-500/45 rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-indigo-300">🔗 步驟 0：貼上或確認您的 Apps Script 網址（cloudUrl）</span>
+                      <button
+                        type="button"
+                        onClick={handleTestGasConnection}
+                        disabled={isTestingGas}
+                        className="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold transition"
+                      >
+                        {isTestingGas ? "⏳ 測試中..." : "🧪 一鍵測試連線"}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={cloudUrl}
+                      onChange={(e) => setCloudUrl(e.target.value)}
+                      placeholder="請貼上 https://script.google.com/macros/s/.../exec"
+                      className="w-full bg-slate-950 border border-slate-700 focus:border-indigo-400 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono outline-none"
+                    />
+                    {gasTestMsg && (
+                      <div className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${gasTestMsg.startsWith("✅") ? "bg-emerald-950/40 border-emerald-500/40 text-emerald-300" : "bg-rose-950/40 border-rose-500/40 text-rose-300"}`}>
+                        {gasTestMsg}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 bg-sky-950/40 border border-sky-500/40 rounded-xl space-y-1.5 text-slate-200 leading-relaxed">
+                    <div className="font-bold text-sky-300">🚀 30 秒完成永久直抓（零跨網域限制、免付費 API Key）：</div>
+                    <ol className="list-decimal pl-4 space-y-1">
+                      <li>打開你原本的 Google 試算表（`台股風控庫存資料庫`）→ 上方選單「<b>擴充功能 → Apps Script</b>」。</li>
+                      <li>點擊下方「<b>📋 一鍵複製完整 Apps Script</b>」，全選覆蓋原本的 `Code.gs` 並按儲存（原本的雲端上傳／下載備份完全相容）。</li>
+                      <li>點右上角「<b>部署 → 管理部署作業 → 鉛筆編輯 → 版本選『新版本』→ 部署</b>」（網址不變，若首次部署則貼回底部 cloudUrl）。</li>
+                      <li>回到本系統按「<b>🔄 抓大盤與總經</b>」，即可 1 秒直抓真實 `^SOX`、`^VIX`、聯準會官方 `FRED DGS10` 與即時台幣匯率！</li>
+                    </ol>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 font-semibold">完整 `Code.gs` 程式碼：</span>
+                    <button
+                      onClick={() => handleCopyText(APPS_SCRIPT_CODE, "gas_code")}
+                      className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs transition"
+                    >
+                      {copiedType === "gas_code" ? "✅ 已複製完整 Apps Script！" : "📋 一鍵複製完整 Apps Script"}
+                    </button>
+                  </div>
+
+                  <pre className="p-4 bg-slate-950 border border-slate-800 rounded-xl text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-[420px] leading-relaxed select-all">
+                    {APPS_SCRIPT_CODE}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 頂部 Header */}
           <header className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 md:p-5 shadow-2xl space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="px-2.5 py-1 bg-rose-500/15 border border-rose-500/40 text-rose-400 rounded-md text-xs font-black tracking-wider">
-                    IRON DISCIPLINE v4.0.3 PRO
+                    台股籌碼監控系統 v4.2
                   </span>
                   <h1 className="text-xl md:text-2xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-rose-400 via-amber-200 to-emerald-400">
-                    華爾街量化風控官 × 大數據籌碼與 Gemini AI 連動旗艦版
+                    台股籌碼監控系統
                   </h1>
                 </div>
                 <p className="text-xs text-slate-400 mt-1">
-                  1/5/10/20日籌碼集中度 ＋ 官方TWT93U借券賣出餘額(張) ＋ 完整三年(8季)財報 YoY 與即時新聞完整復原版。
+                  新增 6 大逃命警訊紅黃綠燈自動計分引擎 ＋ 大盤月線濾網 ＋ TWT93U借券賣出餘額 ＋ 完整三年(8季)財報與 Gemini AI 連動。
                 </p>
               </div>
 
@@ -2393,7 +3388,7 @@ ${diagSections}
                   onClick={() => setIsRuleExplainOpen(prev => !prev)}
                   className="px-3 py-2 bg-purple-950/60 hover:bg-purple-900/80 border border-purple-500/40 rounded-lg text-xs font-bold text-purple-200 transition"
                 >
-                  ❓ 籌碼/停損說明
+                  ❓ 6大警訊/停損說明
                 </button>
 
                 <button
@@ -2424,7 +3419,7 @@ ${diagSections}
                       ? "bg-amber-600/40 border-amber-400 text-amber-200 animate-pulse"
                       : "bg-blue-600/30 hover:bg-blue-600/50 border-blue-500/50 text-blue-200"
                   }`}
-                  title={isSyncingAll ? "點擊可強制中止同步" : "逐檔安全同步目前帳號所有持股"}
+                  title={isSyncingAll ? "點擊可強制中止同步" : "逐檔安全同步大盤月線與目前帳號所有持股"}
                 >
                   {isSyncingAll ? `🔄 同步中 ${syncProgressText} (點此可中止)` : "🔄 一鍵抓取籌碼/財報"}
                 </button>
@@ -2443,7 +3438,7 @@ ${diagSections}
               <div className="p-4 bg-slate-950 border-2 border-amber-500/50 rounded-xl space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs md:text-sm font-bold text-amber-300 flex items-center gap-2">
-                    <span>🔎</span> 個股全方位資料查詢（輸入「股票代號」或「中文名稱」即可調閱三大法人、TWT93U借券賣出、新聞與完整8季財報，並可一鍵送 Gemini 分析）
+                    <span>🔎</span> 個股全方位資料查詢（輸入「股票代號」或「中文名稱」立即掃描 6 大逃命警訊、三大法人、借券與完整8季財報）
                   </span>
                   <button onClick={() => setIsLookupOpen(false)} className="text-xs text-slate-400 hover:text-white">✕ 收起</button>
                 </div>
@@ -2452,7 +3447,7 @@ ${diagSections}
                     type="text"
                     value={lookupQuery}
                     onChange={e => setLookupQuery(e.target.value)}
-                    placeholder="請輸入股票代號或名稱 (例如：2330、台積電、3088、艾訊、1605、華新、2492、5236、6284)..."
+                    placeholder="請輸入股票代號或名稱 (例如：6213、聯茂、2330、台積電、8271、宇瞻)..."
                     className="flex-1 bg-slate-900 border border-amber-500/40 rounded-lg px-3.5 py-2 text-xs md:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
                     autoFocus
                   />
@@ -2630,7 +3625,7 @@ ${diagSections}
 
                   <div className="pt-2 border-t border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-amber-300 font-bold block mb-1">🔑 推薦選填：FinMind 免費 API Token (填入後 9 檔同時刷新永不限流)</label>
+                      <label className="text-amber-300 font-bold block mb-1">🔑 推薦選填：FinMind 免費 API Token (填入後多檔同時刷新永不限流)</label>
                       <input
                         type="password"
                         value={finmindToken}
@@ -2679,45 +3674,279 @@ ${diagSections}
                   </div>
                 </div>
                 <div className="p-3 bg-slate-950/90 border border-slate-800/90 rounded-xl">
-                  <div className="text-[11px] text-slate-400">風控警報狀態</div>
-                  <div className={`text-sm font-bold mt-0.5 ${accountSummary.stopLossCount > 0 ? "text-rose-400 animate-pulse" : "text-emerald-400"}`}>
-                    {accountSummary.stopLossCount > 0 ? `🚨 ${accountSummary.stopLossCount} 檔觸發停損！` : "🛡️ 全數守穩防線"}
+                  <div className="text-[11px] text-slate-400">風控與逃命紅燈狀態</div>
+                  <div className={`text-sm font-bold mt-0.5 ${(accountSummary.stopLossCount > 0 || accountSummary.redAlarmCount > 0) ? "text-rose-400 animate-pulse" : accountSummary.orangeAlarmCount > 0 ? "text-orange-300" : "text-emerald-400"}`}>
+                    {accountSummary.redAlarmCount > 0
+                      ? `🔴 ${accountSummary.redAlarmCount} 檔逃命紅燈！`
+                      : accountSummary.stopLossCount > 0
+                      ? `🚨 ${accountSummary.stopLossCount} 檔觸發停損！`
+                      : accountSummary.orangeAlarmCount > 0
+                      ? `🟠 ${accountSummary.orangeAlarmCount} 檔橘燈減碼警戒`
+                      : "🛡️ 全數守穩防線"}
                   </div>
                 </div>
               </div>
             </div>
           </header>
 
-          {/* ❓ 籌碼大數據與停損規則說明面板 */}
+          {/* 🌐 總經 × 大盤系統風險與整體資金水位上限面板 (訊號 6 全庫存即時連動) */}
+          <section className={`rounded-2xl border p-4 space-y-3 text-xs shadow-xl ${
+            macroAllocation.regime === "DEFENSIVE"
+              ? "bg-rose-950/25 border-rose-500/50"
+              : macroAllocation.regime === "CAUTIOUS"
+              ? "bg-amber-950/20 border-amber-500/40"
+              : "bg-slate-900/90 border-slate-800"
+          }`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-black text-amber-300 text-sm">🌐 總經濾網 × 建議整體資金水位上限</span>
+                <span className={`px-2.5 py-0.5 rounded-full font-black border ${
+                  macroAllocation.regime === "DEFENSIVE"
+                    ? "bg-rose-500/20 text-rose-200 border-rose-500/60"
+                    : macroAllocation.regime === "CAUTIOUS"
+                    ? "bg-amber-500/20 text-amber-200 border-amber-500/50"
+                    : "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                }`}>
+                  {macroAllocation.regimeLabel}｜最高持股 {macroAllocation.maxExposure}%（現金 ≥ {macroAllocation.minCashPct}%）
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-500">{marketFilter.syncedAt}</span>
+                <button
+                  onClick={() => setIsGasModalOpen(true)}
+                  className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 rounded-lg font-bold transition"
+                  title="複製新版 Google Apps Script 程式碼以直抓真實費半、VIX 與美債10Y"
+                >
+                  📜 設定 Apps Script 後端
+                </button>
+                <button
+                  onClick={() => handleSyncMarketTaiex(false)}
+                  disabled={isSyncingMarket}
+                  className="px-3 py-1 bg-sky-600/30 hover:bg-sky-600/50 border border-sky-500/40 text-sky-200 rounded-lg font-bold transition"
+                >
+                  {isSyncingMarket ? "⏳ 同步中..." : "🔄 抓大盤與總經"}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+              <div className={`p-2.5 rounded-xl bg-slate-950/90 border ${safeNum(marketFilter.us10yYield, 0) >= 5.0 ? "border-rose-500/70" : safeNum(marketFilter.us10yYield, 0) >= 4.5 ? "border-amber-500/50" : "border-slate-800"}`}>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>美國 10 年公債殖利率</span>
+                  <a href="https://fred.stlouisfed.org/series/DGS10" target="_blank" rel="noopener noreferrer" className="text-sky-400 hover:text-amber-300 underline text-[10px]">FRED</a>
+                </div>
+                <div className="flex items-center gap-1 mt-1">
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={marketFilter.us10yYield}
+                    onChange={e => setMarketFilter(prev => ({ ...prev, us10yYield: safeNum(e.target.value, 0), fieldStatus: { ...(prev.fieldStatus || {}), us10y: "✍️ 手動輸入" } }))}
+                    className={`w-20 bg-slate-900 border rounded px-2 py-1 font-mono font-bold text-sm focus:outline-none ${safeNum(marketFilter.us10yYield, 0) >= 5.0 ? "border-rose-500 text-rose-300" : "border-slate-700 text-white"}`}
+                  />
+                  <span className="text-slate-400">% (≥5%降25%)</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1 truncate">{marketFilter.fieldStatus?.us10y || "2026-11-20基準"}</div>
+              </div>
+
+              <div className={`p-2.5 rounded-xl bg-slate-950/90 border ${safeNum(marketFilter.vixIndex, 0) >= 30 ? "border-rose-500/70" : safeNum(marketFilter.vixIndex, 0) >= 20 ? "border-amber-500/50" : "border-slate-800"}`}>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>VIX 恐慌指數</span>
+                  <a href="https://www.cboe.com/tradable_products/vix/" target="_blank" rel="noopener noreferrer" className="text-sky-400 hover:text-amber-300 underline text-[10px]">CBOE</a>
+                </div>
+                <div className="flex items-center gap-1 mt-1">
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={marketFilter.vixIndex}
+                    onChange={e => setMarketFilter(prev => ({ ...prev, vixIndex: safeNum(e.target.value, 0), fieldStatus: { ...(prev.fieldStatus || {}), vix: "✍️ 手動輸入" } }))}
+                    className={`w-20 bg-slate-900 border rounded px-2 py-1 font-mono font-bold text-sm focus:outline-none ${safeNum(marketFilter.vixIndex, 0) >= 30 ? "border-rose-500 text-rose-300" : "border-slate-700 text-white"}`}
+                  />
+                  <span className="text-slate-400">(≥30降20%)</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1 truncate">{marketFilter.fieldStatus?.vix || "2026-11-20基準"}</div>
+              </div>
+
+              <div className={`p-2.5 rounded-xl bg-slate-950/90 border ${safeNum(marketFilter.soxChangePct, 0) <= -3 ? "border-rose-500/70" : "border-slate-800"}`}>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>費半前夜漲跌</span>
+                  <a href="https://finance.yahoo.com/quote/%5ESOX/" target="_blank" rel="noopener noreferrer" className="text-sky-400 hover:text-amber-300 underline text-[10px]">SOX</a>
+                </div>
+                <div className="flex items-center gap-1 mt-1">
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={marketFilter.soxChangePct}
+                    onChange={e => setMarketFilter(prev => ({ ...prev, soxChangePct: safeNum(e.target.value, 0), fieldStatus: { ...(prev.fieldStatus || {}), sox: "✍️ 手動輸入" } }))}
+                    className={`w-20 bg-slate-900 border rounded px-2 py-1 font-mono font-bold text-sm focus:outline-none ${safeNum(marketFilter.soxChangePct, 0) <= -3 ? "border-rose-500 text-rose-300" : "border-slate-700 text-white"}`}
+                  />
+                  <span className="text-slate-400">% (≤-3%降10%)</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1 truncate">{marketFilter.fieldStatus?.sox || "2026-11-20基準"}</div>
+              </div>
+
+              <div className={`p-2.5 rounded-xl bg-slate-950/90 border ${safeNum(marketFilter.usdTwd, 0) >= 33 ? "border-amber-500/60" : "border-slate-800"}`}>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>美元 / 台幣匯率</span>
+                  <span className="text-emerald-400 text-[10px]">免代理</span>
+                </div>
+                <div className="flex items-center gap-1 mt-1">
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={marketFilter.usdTwd}
+                    onChange={e => setMarketFilter(prev => ({ ...prev, usdTwd: safeNum(e.target.value, 0), fieldStatus: { ...(prev.fieldStatus || {}), usdTwd: "✍️ 手動輸入" } }))}
+                    className="w-20 bg-slate-900 border border-slate-700 rounded px-2 py-1 font-mono font-bold text-sm text-white focus:outline-none"
+                  />
+                  <span className="text-slate-400">(≥33降5%)</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1 truncate">{marketFilter.fieldStatus?.usdTwd || "2026-11-20基準"}</div>
+              </div>
+
+              <div className={`p-2.5 rounded-xl bg-slate-950/90 border ${marketFilter.taiexBelowMa20 ? "border-rose-500/70" : "border-slate-800"}`}>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>台股加權 vs 20MA</span>
+                  <span className="text-emerald-400 text-[10px]">FinMind</span>
+                </div>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer mt-1.5">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(marketFilter.taiexBelowMa20)}
+                    onChange={e => setMarketFilter(prev => ({ ...prev, taiexBelowMa20: e.target.checked, fieldStatus: { ...(prev.fieldStatus || {}), taiex: "✍️ 手動切換" } }))}
+                    className="rounded text-rose-500"
+                  />
+                  <span className={marketFilter.taiexBelowMa20 ? "text-rose-300 font-bold" : "text-slate-200"}>
+                    {marketFilter.taiexBelowMa20 ? "破月線 (-20%)" : "守月線"}
+                  </span>
+                </label>
+                <div className="text-[10px] font-mono text-slate-500 mt-0.5 truncate">
+                  {marketFilter.taiexClose ? `${marketFilter.taiexClose.toLocaleString()} / ${marketFilter.taiexMa20.toLocaleString()}` : "可手動勾選"}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+              <span className="font-bold text-amber-300">水位調整依據：</span>
+              {macroAllocation.reasons.map((r, i) => (
+                <span key={i} className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">{r}</span>
+              ))}
+            </div>
+
+            {/* 盤前操作（大盤可能走勢與動作）＋ 重要國際新聞 */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-3 border-t border-slate-800/80">
+              {(() => {
+                const sox = safeNum(marketFilter.soxChangePct, 0);
+                const vix = safeNum(marketFilter.vixIndex, 0);
+                const us10y = safeNum(marketFilter.us10yYield, 0);
+                const below20 = Boolean(marketFilter.taiexBelowMa20);
+
+                let trendOutlook = "區間震盪整理格局，觀察早盤量能與權值股表態。";
+                let preMarketActions = [
+                  `依總經水位上限控制持股在 ${macroAllocation.maxExposure}% 以內（保留 ≥ ${macroAllocation.minCashPct}% 現金）。`,
+                  "盤前檢查庫存紅／橘燈個股並掛妥群益 OCO 停損條件單。"
+                ];
+
+                if (sox <= -5 || vix >= 30) {
+                  trendOutlook = `🚨 跳空重挫／恐慌測底格局（費半 ${fmtSignNum(sox, 2)}、VIX ${vix.toFixed(1)}），開盤留意融資斷頭潮與 09:30 後有無爆量換手。`;
+                  preMarketActions = [
+                    `總持股水位壓低至 ${macroAllocation.maxExposure}% 以下，嚴禁開盤急跌進場攤平或買進槓桿 ETF。`,
+                    "09:05–09:30 優先變現仍有流動性之紅／橘燈短線持股收回現金；鎖跌停現股不盲砍無量地板，等爆量打開再減壓。",
+                    us10y >= 4.5 ? `美債 10Y 處於 ${us10y.toFixed(2)}% 高檔，高估值成長股反彈優先減碼。` : "緊盯盤中量能與大盤是否守住前低，未連兩日止跌前絕不新開多倉。"
+                  ];
+                } else if (sox <= -2 || below20 || us10y >= 5.0) {
+                  trendOutlook = `⚠️ 開低震盪／月線反壓格局（${below20 ? "加權跌破20MA" : "外部承壓"}），反彈遇均線易有解套賣壓。`;
+                  preMarketActions = [
+                    `持股水位收斂至 ${macroAllocation.maxExposure}% 以下，停止加碼任何虧損部位。`,
+                    "針對亮 2 燈以上（橘／紅燈）持股，盤前預掛 OCO 停損或趁早盤反彈先減碼 1/2。",
+                    "新進場單嚴格遵守右側站回均線＋融資使用率 < 15% 濾網。"
+                  ];
+                } else if (sox >= 1.5 && !below20 && vix < 20) {
+                  trendOutlook = `🟢 開高偏多／多頭延續格局（費半 ${fmtSignNum(sox, 2)}、大盤守月線），留意高檔是否爆量滯漲。`;
+                  preMarketActions = [
+                    `維持常態波段水位上限 ${macroAllocation.maxExposure}%，不追高乖離過大標的。`,
+                    "獲利達 +4%～+5% 部位依紀律設好移動停利（成本線或 5MA），讓強勢股利潤奔跑。"
+                  ];
+                }
+
+                return (
+                  <div className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                      <span className="font-bold text-amber-300">📋 1. 盤前操作（台股大盤可能走勢與今日動作）</span>
+                      <span className="text-[10px] text-slate-400">依總經即時連動</span>
+                    </div>
+                    <div className="text-slate-200 leading-relaxed">
+                      <span className="text-slate-400 font-semibold">• 大盤可能走勢：</span>
+                      <span>{trendOutlook}</span>
+                    </div>
+                    <ul className="list-disc pl-4 space-y-1 text-slate-300 leading-relaxed">
+                      {preMarketActions.map((act, i) => (
+                        <li key={i}>{act}</li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
+
+              <div className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                  <span className="font-bold text-sky-300">🌍 2. 重要國際新聞（美股／美債／AI 政經）</span>
+                  <button
+                    onClick={handleSyncGlobalNews}
+                    disabled={isSyncingGlobalNews}
+                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] font-bold transition"
+                  >
+                    {isSyncingGlobalNews ? "⏳ 更新中..." : "🔄 更新新聞"}
+                  </button>
+                </div>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                  {globalNews.map((n, idx) => (
+                    <a
+                      key={idx}
+                      href={n.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block text-[11px] text-blue-300 hover:text-amber-300 truncate transition"
+                      title={n.title}
+                    >
+                      🔗 [{n.pubDate}] {n.title}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* ❓ 6大逃命警訊、籌碼大數據與停損規則說明面板 */}
           {isRuleExplainOpen && (
             <section className="bg-slate-900 border-2 border-purple-500/40 rounded-2xl p-5 shadow-2xl space-y-3 text-xs">
               <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
                 <h3 className="text-sm font-bold text-purple-300">
-                  ⚖️ 籌碼集中度、TWT93U借券賣出餘額與 Gemini 連動說明
+                  ⚖️ 6 大逃命警訊紅黃綠燈、籌碼集中度與停損規則說明
                 </h3>
                 <button onClick={() => setIsRuleExplainOpen(false)} className="text-slate-400 hover:text-white">✕ 關閉說明</button>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 leading-relaxed text-slate-300">
-                <div className="p-3.5 bg-slate-950/90 border border-amber-500/30 rounded-xl space-y-1.5">
-                  <div className="font-bold text-amber-300">1. 1/5/10/20日 主力籌碼集中度</div>
+                <div className="p-3.5 bg-slate-950/90 border border-rose-500/40 rounded-xl space-y-1.5">
+                  <div className="font-bold text-rose-400">1. 🚨 6 大逃命警訊紅黃綠燈規則</div>
                   <ul className="list-disc pl-4 space-y-1">
-                    <li><b>1日集中度 &gt; 20%</b>：單日特定主力強勢點火鎖碼。</li>
-                    <li><b>5日 &gt; 15% / 10日 &gt; 10% / 20日 &gt; 5%</b>：波段法人與大戶持續吸籌吃貨。</li>
+                    <li><b>🟢 0 燈（綠燈正常）</b>：依原移動停利紀律續抱。</li>
+                    <li><b>🟡 1 燈（黃燈警戒）</b>：停止加碼，OCO 停損拉緊至 10MA 或高點回落 5%。</li>
+                    <li><b>🟠 2 燈（橘燈減碼）</b>：隔日開盤先強制減碼 1/2。</li>
+                    <li><b>🔴 3 燈以上（紅燈清倉）</b>：隔日開盤無條件市價清倉，拒絕基本面凹單。</li>
                   </ul>
                 </div>
 
-                <div className="p-3.5 bg-slate-950/90 border border-rose-500/30 rounded-xl space-y-1.5">
-                  <div className="font-bold text-rose-400">2. 官方 TWT93U 借券餘額與借券賣出餘額(張)</div>
+                <div className="p-3.5 bg-slate-950/90 border border-amber-500/30 rounded-xl space-y-1.5">
+                  <div className="font-bold text-amber-300">2. 籌碼集中度 & TWT93U 借券賣出</div>
                   <ul className="list-disc pl-4 space-y-1">
-                    <li>串接 `TaiwanDailyShortSaleBalances`（對應證交所 TWT93U 融券借券賣出餘額表）。</li>
-                    <li>自動將原始「股數」除以 `1,000` 換算為<b>「張數」</b>，完整呈現 9 欄<b>融資、融券、借券餘額與借券賣出餘額增減</b>。</li>
+                    <li><b>1/5/10/20日集中度</b>：門檻分別為 &gt;20%、15%、10%、5%。</li>
+                    <li><b>TWT93U 借券賣出餘額</b>：近 5 日有 3 天以上增加，或借券賣出張數達融資餘額 80% 以上即亮警訊燈。</li>
                   </ul>
                 </div>
 
                 <div className="p-3.5 bg-slate-950/90 border border-purple-500/30 rounded-xl space-y-1.5">
                   <div className="font-bold text-purple-300">3. 🤖 個股分析連動 Gemini</div>
                   <ul className="list-disc pl-4 space-y-1">
-                    <li>點擊任一股票的<b>「🤖 AI分析」</b>按鈕，系統即自動將「華爾街量化風控官完整規則」與該股實時數據打包複製，並可一鍵跳轉 Gemini 或於頁內直接生成診斷劇本。</li>
+                    <li>點擊任一股票的<b>「🤖 AI分析」</b>，系統會把「6 大逃命警訊結果 ＋ 籌碼/財報實時數據」自動打包複製，一鍵送 Gemini 深度審查。</li>
                   </ul>
                 </div>
               </div>
@@ -2735,7 +3964,7 @@ ${diagSections}
             <form onSubmit={handleAddStockSubmit} className="bg-slate-900 border-2 border-emerald-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <h3 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
-                  <span>➕</span> KEY 入庫存部位（選擇歸屬帳號，自動抓取股價、大數據籌碼與財報四大指標）
+                  <span>➕</span> KEY 入庫存部位（選擇歸屬帳號，自動抓取股價、6大逃命警訊、籌碼與財報）
                 </h3>
                 <button type="button" onClick={() => setIsAddModalOpen(false)} className="text-slate-400 hover:text-white text-sm">✕ 關閉</button>
               </div>
@@ -2759,7 +3988,7 @@ ${diagSections}
                   <input
                     required
                     type="text"
-                    placeholder="如: 2330 或 華新"
+                    placeholder="如: 6213 或 聯茂"
                     value={newForm.code}
                     onChange={e => {
                       const rawVal = e.target.value.trim();
@@ -2767,7 +3996,7 @@ ${diagSections}
                       setNewForm(prev => ({
                         ...prev,
                         code: rawVal.toUpperCase(),
-                        name: resolved?.name || prev.name
+                        name: resolved?.name || ""
                       }));
                     }}
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono focus:border-emerald-500 focus:outline-none"
@@ -2870,7 +4099,7 @@ ${diagSections}
           {activeTab === "markdown" ? (
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-2xl space-y-4">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <h2 className="text-base font-bold text-amber-300">📄 標準四大區塊 Markdown 完整輸出報告</h2>
+                <h2 className="text-base font-bold text-amber-300">📄 標準四大區塊 Markdown 完整輸出報告（含 6 大逃命警訊）</h2>
                 <button
                   onClick={() => handleCopyText(fullMarkdownReport, "md")}
                   className="px-4 py-1.5 bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold rounded-lg text-xs transition"
@@ -2894,7 +4123,7 @@ ${diagSections}
                     </span>
                   </h2>
                   <span className="text-xs text-amber-300/90">
-                    💡 點選單股右側「🔄 抓價/籌碼」可針對單一股票秒速更新；點選「🤖 AI分析」可送 Gemini 診斷
+                    💡 點選單股可於下方展開「🚨 6大逃命警訊檢核面板」與籌碼／財報明細
                   </span>
                 </div>
 
@@ -2909,10 +4138,11 @@ ${diagSections}
                         <th className="p-3 text-right">今日收盤</th>
                         <th className="p-3 text-right">期間最高</th>
                         <th className="p-3 text-right">帳面損益(%)</th>
-                        <th className="p-3">設定停損規則 (%數 / 均線 / 邏輯)</th>
-                        <th className="p-3">目前防守底線 (觸發價)</th>
-                        <th className="p-3">系統強制指令 (含觸發原因)</th>
-                        <th className="p-3 text-center">操作管理 (含 Gemini 分析)</th>
+                        <th className="p-3">🚨 逃命警訊燈號</th>
+                        <th className="p-3">設定停損規則 (%數 / 均線)</th>
+                        <th className="p-3">目前防守底線</th>
+                        <th className="p-3">系統強制指令</th>
+                        <th className="p-3 text-center">操作管理</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/80">
@@ -2965,7 +4195,16 @@ ${diagSections}
                               </div>
                             </td>
 
-                           <td className="p-3" onClick={e => e.stopPropagation()}>
+                            <td className="p-3" title={s.exitAlarm?.directive}>
+                              <span className={`inline-block px-2 py-1 rounded-md text-[11px] border whitespace-nowrap ${getExitBadgeStyle(s.exitAlarm?.level)}`}>
+                                {s.exitAlarm?.badgeText} ({s.exitAlarm?.score}/6)
+                              </span>
+                              <div className="text-[10px] text-slate-400 mt-0.5 whitespace-nowrap">
+                                OCO：{s.exitAlarm?.ocoDisplay}
+                              </div>
+                            </td>
+
+                            <td className="p-3" onClick={e => e.stopPropagation()}>
                               <div className="flex flex-wrap items-center gap-1">
                                 <div className="flex items-center bg-slate-950 border border-rose-500/40 rounded px-1.5 py-0.5">
                                   <span className="text-[11px] text-rose-400 font-mono font-bold">-</span>
@@ -3011,7 +4250,7 @@ ${diagSections}
                             </td>
 
                             <td className="p-3">
-                              <span className={`inline-block px-2.5 py-1 rounded-md text-xs border ${getCommandBadgeStyle(s.actionBadgeType)}`}>
+                              <span className={`inline-block px-2.5 py-1 rounded-md text-xs border whitespace-nowrap ${getCommandBadgeStyle(s.actionBadgeType)}`}>
                                 {s.actionCommand}
                               </span>
                               <div className="text-[10px] text-slate-300 mt-1 leading-tight">
@@ -3026,24 +4265,26 @@ ${diagSections}
                                   className="px-2 py-1 bg-purple-950/80 hover:bg-purple-900 border border-purple-500/40 text-purple-200 rounded text-xs font-bold transition"
                                   title="一鍵生成此股 Gemini 風控指令並分析"
                                 >
-                                  🤖 AI分析
+                                  🤖 AI
                                 </button>
                                 <button
                                   onClick={e => handleSyncSingleStock(s, e)}
                                   disabled={isSyncingThis}
                                   className="px-2 py-1 bg-blue-950/70 hover:bg-blue-900 border border-blue-500/40 text-blue-300 rounded text-xs font-semibold transition"
                                 >
-                                  {isSyncingThis ? "⏳ 同步中" : "🔄 抓價/籌碼"}
+                                  {isSyncingThis ? "⏳" : "🔄"}
                                 </button>
                                 <button
-                                  onClick={() => {
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     setSelectedStockId(s.id);
                                     setInspectMode("portfolio");
-                                    setIsEditDrawerOpen(prev => !prev);
+                                    setIsEditDrawerOpen(true);
                                   }}
-                                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded text-xs transition"
+                                  className="px-2 py-1 bg-amber-600/25 hover:bg-amber-600/40 border border-amber-500/50 text-amber-200 rounded text-xs transition"
+                                  title="修改張數、成本、名稱與停損參數"
                                 >
-                                  ✏️ 微調
+                                  ✏️
                                 </button>
                                 <button
                                   onClick={e => handleDeleteStock(s.id, s.code, s.name, e)}
@@ -3058,7 +4299,7 @@ ${diagSections}
                       })}
                       {filteredStocks.length === 0 && (
                         <tr>
-                          <td colSpan="11" className="p-8 text-center text-slate-500">
+                          <td colSpan="12" className="p-8 text-center text-slate-500">
                             此帳號分類目前尚無持股，請點選右上方「+ KEY入庫存」新增，或從下方「☁️ 雲端同步中心」點擊下載還原。
                           </td>
                         </tr>
@@ -3068,19 +4309,20 @@ ${diagSections}
                 </div>
               </section>
 
-              {/* 手動微調抽屜 */}
+              {/* ✏️ 庫存參數修改彈出視窗 Modal（點擊「筆」立即於畫面中央開啟） */}
               {isEditDrawerOpen && selectedStock && (
-                <section className="bg-slate-900 border-2 border-amber-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                    <h3 className="text-sm font-bold text-amber-300">
-                      ✏️ 進階參數微調：【{selectedStock.code} {selectedStock.name}】
-                    </h3>
-                    <button onClick={() => setIsEditDrawerOpen(false)} className="text-xs text-slate-400 hover:text-white">
-                      ✕ 完成關閉
-                    </button>
-                  </div>
+                <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setIsEditDrawerOpen(false)}>
+                  <section className="bg-slate-900 border-2 border-amber-500/60 rounded-2xl p-5 shadow-2xl space-y-4 max-w-3xl w-full" onClick={e => e.stopPropagation()}>
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                      <h3 className="text-sm md:text-base font-black text-amber-300">
+                        ✏️ 修改庫存明細：【{selectedStock.code} {selectedStock.name}】
+                      </h3>
+                      <button onClick={() => setIsEditDrawerOpen(false)} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">
+                        ✓ 完成並關閉
+                      </button>
+                    </div>
 
-                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-9 gap-3 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                     <div>
                       <label className="text-amber-300 block mb-1">歸屬帳號</label>
                       <select
@@ -3186,10 +4428,17 @@ ${diagSections}
                       />
                     </div>
                   </div>
-                </section>
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-[11px] text-slate-400">
+                    <span>💡 所有修改會即時自動儲存至本機（若需同步手機請於底部點擊「上傳至雲端」）。</span>
+                    <button onClick={() => setIsEditDrawerOpen(false)} className="px-4 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs">
+                      💾 確認儲存
+                    </button>
+                  </div>
+                  </section>
+                </div>
               )}
 
-              {/* 🔍 二、個股四維度深度診斷 (含大數據籌碼三大面板 + 財報四大面板) */}
+              {/* 🔍 二、個股四維度深度診斷 (含新增：🚨 6 大逃命警訊紅黃綠燈面板) */}
               {selectedStock && (
                 <section ref={diagSectionRef} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-2xl space-y-5">
                   <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800 pb-3.5 gap-2">
@@ -3242,12 +4491,80 @@ ${diagSections}
                       <div className="text-xs font-semibold px-3.5 py-1.5 bg-slate-950 border border-slate-700 rounded-full">
                         多空總評分：
                         <span className="text-amber-400 text-sm font-black">{fmtNum(selectedStock.totalScore, 1)}</span> / 10 分
-                        <span className="text-slate-400 ml-1.5 text-[11px]">
-                          (籌碼{fmtNum(selectedStock.chipScore, 1)} + 技術{fmtNum(selectedStock.techScore, 1)} + 基本{fmtNum(selectedStock.fundScore, 1)} + 族群{fmtNum(selectedStock.sectorScore, 1)})
-                        </span>
                       </div>
                     </div>
                   </div>
+
+                  {/* 🚨 新增核心區塊：6 大逃命警訊紅黃綠燈檢核面板 */}
+                  {selectedStock.exitAlarm && (
+                    <div className="bg-slate-950/90 border border-slate-700/90 rounded-2xl p-4 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-black text-white">🚨 6 大逃命警訊紅黃綠燈檢核</span>
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs border ${getExitBadgeStyle(selectedStock.exitAlarm.level)}`}>
+                            {selectedStock.exitAlarm.badgeText} ({selectedStock.exitAlarm.score}/6)
+                          </span>
+                          <span className="text-xs font-mono text-amber-300 bg-slate-900 border border-slate-800 px-2.5 py-0.5 rounded-full">
+                            群益 OCO 建議：{selectedStock.exitAlarm.ocoDisplay}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedStock.manualGoodNewsSelloff)}
+                              onChange={e => updateSelectedStockField("manualGoodNewsSelloff", e.target.checked)}
+                              className="rounded text-rose-500"
+                            />
+                            <span>標記「利多不漲」</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedStock.sectorLeaderLimitDown)}
+                              onChange={e => updateSelectedStockField("sectorLeaderLimitDown", e.target.checked)}
+                              className="rounded text-rose-500"
+                            />
+                            <span>標記「族群龍頭跌停」</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className={`px-3.5 py-2 rounded-xl border text-xs font-semibold leading-relaxed ${
+                        selectedStock.exitAlarm.level === "RED"
+                          ? "bg-rose-950/50 border-rose-500/60 text-rose-100"
+                          : selectedStock.exitAlarm.level === "ORANGE"
+                          ? "bg-orange-950/45 border-orange-500/50 text-orange-100"
+                          : selectedStock.exitAlarm.level === "YELLOW"
+                          ? "bg-amber-950/40 border-amber-500/40 text-amber-100"
+                          : "bg-emerald-950/35 border-emerald-500/40 text-emerald-100"
+                      }`}>
+                        機械化處置指令：{selectedStock.exitAlarm.directive}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                        {selectedStock.exitAlarm.signals.map(sig => (
+                          <div
+                            key={sig.id}
+                            className={`p-3 rounded-xl border ${
+                              sig.triggered
+                                ? "bg-rose-950/30 border-rose-500/45"
+                                : "bg-slate-900/80 border-slate-800"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 font-bold">
+                              <span className={sig.triggered ? "text-rose-300" : "text-slate-200"}>{sig.name}</span>
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] ${sig.triggered ? "bg-rose-500/20 text-rose-300" : "bg-emerald-500/15 text-emerald-400"}`}>
+                                {sig.triggered ? "亮燈" : "正常"}
+                              </span>
+                            </div>
+                            <div className="mt-1 font-mono text-[11px] text-slate-300">{sig.metric}</div>
+                            <div className="mt-1 text-[11px] text-slate-400 leading-snug">{sig.detail}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* 頂部三大概覽卡 */}
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
@@ -3349,9 +4666,7 @@ ${diagSections}
                     </div>
                   </div>
 
-                  {/* ============================================================================ */}
-                  {/* 🧲 籌碼面三大深度透視面板 (①籌碼集中度 ②三大法人 ③融資融券與借券9欄表) */}
-                  {/* ============================================================================ */}
+                  {/* 🧲 籌碼面三大深度透視面板 */}
                   <div className="pt-4 border-t border-slate-800 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -3391,7 +4706,6 @@ ${diagSections}
 
                     {selChip ? (
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-                        {/* 籌碼 ①：1日 / 5日 / 10日 / 20日 籌碼集中度檢核表 */}
                         {(chipSubTab === "all" || chipSubTab === "conc") && (
                           <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-3">
                             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -3435,7 +4749,6 @@ ${diagSections}
                           </div>
                         )}
 
-                        {/* 籌碼 ②：三大法人買賣超 (近一個月 / 20個交易日完整明細) */}
                         {(chipSubTab === "all" || chipSubTab === "inst") && (
                           <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-3">
                             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -3487,7 +4800,6 @@ ${diagSections}
                           </div>
                         )}
 
-                        {/* 籌碼 ③：融資融券餘額、借券餘額與借券賣出餘額 (指定 9 欄排列順序) */}
                         {(chipSubTab === "all" || chipSubTab === "margin") && (
                           <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-3 lg:col-span-2">
                             <div className="flex flex-wrap items-center justify-between border-b border-slate-800 pb-2 gap-2">
@@ -3495,7 +4807,7 @@ ${diagSections}
                                 ③ 融資融券餘額、借券餘額與借券賣出餘額 (近一個月 / 20日官方數據核實表)
                               </span>
                               <span className="text-[11px] text-slate-400">
-                                排列順序：日期 / 融資餘額(張) / 融資增減 / 融券餘額(張) / 融券增減 / 借券餘額 / 借券增減 / 借券賣出餘額 / 借券賣出增減
+                                排列順序：日期 / 融資餘額(張) / 融資增減 / 融券餘額(張) / 融券增減 / 借券餘額 / 借券增減 / 借券賣出餘額 / 借券賣出餘額增減
                               </span>
                             </div>
 
@@ -3515,7 +4827,7 @@ ${diagSections}
                                     <th className="p-2 text-right">借券餘額</th>
                                     <th className="p-2 text-right">借券增減</th>
                                     <th className="p-2 text-right">借券賣出餘額</th>
-                                    <th className="p-2 text-right">借券賣出增減</th>
+                                    <th className="p-2 text-right">借券賣出餘額增減</th>
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-800/70">
@@ -3564,9 +4876,7 @@ ${diagSections}
                     )}
                   </div>
 
-                  {/* ============================================================================ */}
                   {/* 📊 財報四大深度透視面板 */}
-                  {/* ============================================================================ */}
                   <div className="pt-4 border-t border-slate-800 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -3882,7 +5192,6 @@ ${diagSections}
                     )}
                   </div>
 
-                  {/* 大數據多空機率與逐項推論面板 */}
                   {selectedStock.bigDataPrediction && (
                     <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl space-y-3">
                       <div className="flex justify-between text-xs font-bold">
@@ -3928,28 +5237,96 @@ ${diagSections}
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                    <div className="p-4 bg-slate-950/80 border border-emerald-500/30 rounded-xl space-y-1.5">
-                      <div className="font-bold text-emerald-400 text-sm">🟢 強勢進攻 / 續抱條件</div>
-                      <p className="text-slate-300 leading-relaxed">
-                        若明日開盤守穩 5MA (<span className="font-mono font-bold text-emerald-300">{fmtNum(selectedStock.ma5)} 元</span>) 且帶量突破今日高點 <span className="font-mono font-bold text-emerald-300">{fmtNum(selectedStock.todayHigh)} 元</span>，代表多方動能延續，紀律續抱讓獲利奔跑。
-                      </p>
-                    </div>
+                  {(() => {
+                    const closeP = safeNum(selectedStock.todayClose, 0);
+                    const limitUpP = Number((closeP * 1.10).toFixed(2));
+                    const limitDownP = Number((closeP * 0.90).toFixed(2));
+                    const isAlreadyBroken = selectedStock.isHardStopTriggered || selectedStock.exitAlarm?.level === "RED" || closeP < selectedStock.defenseLinePrice;
+                    const isInLoss = selectedStock.pnlPct < 0;
+                    const reboundLow = Number((closeP * 1.03).toFixed(2));
+                    const reboundHigh = Number(Math.min(limitUpP, Math.max(closeP * 1.07, selectedStock.ma5)).toFixed(2));
+                    const takeProfitTarget = Number(Math.min(limitUpP, Math.max(selectedStock.updatedHigh, closeP * 1.04)).toFixed(2));
+                    const ma5Reachable = selectedStock.ma5 <= limitUpP;
 
-                    <div className="p-4 bg-slate-950/80 border border-amber-500/30 rounded-xl space-y-1.5">
-                      <div className="font-bold text-amber-300 text-sm">🟡 逢高調節 / 停利條件</div>
-                      <p className="text-slate-300 leading-relaxed">
-                        若明日衝高至 <span className="font-mono font-bold text-amber-300">{fmtNum(Math.max(selectedStock.updatedHigh, selectedStock.todayClose * 1.03))} 元</span> 附近出現爆量長上影線或隔日沖大舉出貨，強制逢高減碼 1/3 ~ 1/2 鎖住實質獲利。
-                      </p>
-                    </div>
+                    if (isAlreadyBroken) {
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                          <div className="p-4 bg-slate-950/80 border border-slate-700 rounded-xl space-y-1.5">
+                            <div className="font-bold text-emerald-400 text-sm">🟢 止跌觀察條件（禁止進攻／攤平）</div>
+                            <p className="text-slate-300 leading-relaxed">
+                              現價 <span className="font-mono font-bold text-white">{fmtNum(closeP)} 元</span> 已破防線且位於 5MA (<span className="font-mono">{fmtNum(selectedStock.ma5)} 元</span>) 之下（明日漲停上限僅 <span className="font-mono text-amber-300">{fmtNum(limitUpP)} 元</span>）。<b>嚴禁加碼攤平</b>，須先看到爆量打開並站穩今日高點 <span className="font-mono font-bold text-emerald-300">{fmtNum(selectedStock.todayHigh)} 元</span> 才算初步止血。
+                            </p>
+                          </div>
 
-                    <div className="p-4 bg-slate-950/80 border border-rose-500/40 rounded-xl space-y-1.5">
-                      <div className="font-bold text-rose-400 text-sm">🔴 鐵血停損 / 清倉條件</div>
-                      <p className="text-slate-200 leading-relaxed">
-                        若盤中或收盤跌破目前防守底線 <span className="font-mono font-black text-rose-400 underline">{fmtNum(selectedStock.defenseLinePrice)} 元</span> ({selectedStock.defenseLineLabel})，無條件市價砍單清倉，絕不留戀！
-                      </p>
-                    </div>
-                  </div>
+                          <div className="p-4 bg-slate-950/80 border border-amber-500/40 rounded-xl space-y-1.5">
+                            <div className="font-bold text-amber-300 text-sm">🟡 反彈逃命 / 減碼降壓條件</div>
+                            <p className="text-slate-300 leading-relaxed">
+                              目前帳面損益 <span className="font-mono font-bold text-rose-300">{fmtSignNum(selectedStock.pnlPct, 2)}</span>（非獲利區）。若明日出現換手反彈至 <span className="font-mono font-bold text-amber-300">{fmtNum(reboundLow)} ~ {fmtNum(reboundHigh)} 元</span> 區間，務必趁有流動性強制減碼 1/2 ~ 全出收回現金，絕不奢望單日彈回成本 {fmtNum(selectedStock.avgCost)} 元。
+                            </p>
+                          </div>
+
+                          <div className="p-4 bg-rose-950/40 border border-rose-500/60 rounded-xl space-y-1.5">
+                            <div className="font-bold text-rose-400 text-sm">🔴 已破防線 / 鐵血清倉條件</div>
+                            <p className="text-slate-200 leading-relaxed">
+                              現價 <span className="font-mono font-black text-rose-300">{fmtNum(closeP)} 元</span> <b>早已跌破</b>防守底線 <span className="font-mono underline">{fmtNum(selectedStock.defenseLinePrice)} 元</span>（逃命警訊 {selectedStock.exitAlarm?.score}/6）。明日若開盤有量直接市價執行停損；若續鎖跌停 (<span className="font-mono">{fmtNum(limitDownP)} 元</span>)，現股不攤平、等爆量打開優先撤退。
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    if (isInLoss || selectedStock.exitAlarm?.level === "ORANGE") {
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                          <div className="p-4 bg-slate-950/80 border border-emerald-500/30 rounded-xl space-y-1.5">
+                            <div className="font-bold text-emerald-400 text-sm">🟢 轉強站穩條件（虧損禁加碼）</div>
+                            <p className="text-slate-300 leading-relaxed">
+                              明日須守穩防守底線 <span className="font-mono font-bold text-emerald-300">{fmtNum(selectedStock.defenseLinePrice)} 元</span>，且帶量收復 {ma5Reachable ? <>5MA (<span className="font-mono font-bold text-emerald-300">{fmtNum(selectedStock.ma5)} 元</span>)</> : <>今日高點 (<span className="font-mono font-bold text-emerald-300">{fmtNum(selectedStock.todayHigh)} 元</span>)</>}，才解除轉弱警報；未翻正前嚴禁攤平。
+                            </p>
+                          </div>
+
+                          <div className="p-4 bg-slate-950/80 border border-amber-500/30 rounded-xl space-y-1.5">
+                            <div className="font-bold text-amber-300 text-sm">🟡 反彈減碼 / 控管水位條件</div>
+                            <p className="text-slate-300 leading-relaxed">
+                              若明日反彈至 <span className="font-mono font-bold text-amber-300">{fmtNum(reboundLow)} ~ {fmtNum(Math.min(limitUpP, selectedStock.avgCost))} 元</span> 遇壓量縮或留上影線，先減碼 1/2 壓低部位（當前總經建議最高水位 {macroAllocation.maxExposure}%）。
+                            </p>
+                          </div>
+
+                          <div className="p-4 bg-slate-950/80 border border-rose-500/40 rounded-xl space-y-1.5">
+                            <div className="font-bold text-rose-400 text-sm">🔴 鐵血停損 / 清倉條件</div>
+                            <p className="text-slate-200 leading-relaxed">
+                              若盤中或收盤跌破防守底線 <span className="font-mono font-black text-rose-400 underline">{fmtNum(selectedStock.defenseLinePrice)} 元</span> ({selectedStock.defenseLineLabel})，或 6 大逃命警訊升至紅燈（≥3/6），無條件市價砍單！
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                        <div className="p-4 bg-slate-950/80 border border-emerald-500/30 rounded-xl space-y-1.5">
+                          <div className="font-bold text-emerald-400 text-sm">🟢 強勢進攻 / 續抱條件</div>
+                          <p className="text-slate-300 leading-relaxed">
+                            若明日開盤守穩 5MA (<span className="font-mono font-bold text-emerald-300">{fmtNum(selectedStock.ma5)} 元</span>) 且帶量突破今日高點 <span className="font-mono font-bold text-emerald-300">{fmtNum(selectedStock.todayHigh)} 元</span>（明日漲停價 {fmtNum(limitUpP)} 元），代表多方動能延續，紀律續抱讓獲利奔跑。
+                          </p>
+                        </div>
+
+                        <div className="p-4 bg-slate-950/80 border border-amber-500/30 rounded-xl space-y-1.5">
+                          <div className="font-bold text-amber-300 text-sm">🟡 逢高調節 / 停利條件</div>
+                          <p className="text-slate-300 leading-relaxed">
+                            若明日衝高至 <span className="font-mono font-bold text-amber-300">{fmtNum(takeProfitTarget)} 元</span> 附近出現爆量長上影線或隔日沖倒貨，強制逢高減碼 1/3 ~ 1/2 鎖住實質獲利（總經建議水位上限 {macroAllocation.maxExposure}%）。
+                          </p>
+                        </div>
+
+                        <div className="p-4 bg-slate-950/80 border border-rose-500/40 rounded-xl space-y-1.5">
+                          <div className="font-bold text-rose-400 text-sm">🔴 鐵血停損 / 保本清倉條件</div>
+                          <p className="text-slate-200 leading-relaxed">
+                            若盤中或收盤跌破防守底線 <span className="font-mono font-black text-rose-400 underline">{fmtNum(selectedStock.defenseLinePrice)} 元</span> ({selectedStock.defenseLineLabel})，或 6 大逃命警訊亮紅燈（目前 {selectedStock.exitAlarm?.score}/6），無條件市價清倉！
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </section>
               )}
 
