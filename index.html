@@ -744,22 +744,36 @@ function fetchRealMacroData_() {
           const passCount = [pass1d, pass5d, pass10d, pass20d].filter(Boolean).length;
           concentration = {
             c1d: p1.pct, c5d: p5.pct, c10d: p10.pct, c20d: p20.pct,
-            net1d: p1.net, vol1d: p1.vol, net5d: p5.net, vol5d: p5.vol, net10d: p10.net, vol10d: p10.vol, net20d: p20.net, vol20d: p20.vol,
+            net1d: p1.net, vol1d: p1.vol, net5d: p5.net, vol5d: p5.vol,
+            net10d: p10.net, vol10d: p10.vol, net20d: p20.net, vol20d: p20.vol,
             pass1d, pass5d, pass10d, pass20d, passCount,
-            summaryText: passCount >= 3 ? `🔥 籌碼高度集中 (${passCount}/4 達標)，主力積極吃貨鎖碼！` : (p5.pct > 0 && p20.pct > 0) ? `📈 籌碼偏多累積 (${passCount}/4 達標)，區間買盤大於賣盤。` : `⚠️ 籌碼較為發散 (${passCount}/4 達標)，留意主力調節。`
+            summaryText: passCount >= 3
+              ? `🔥 籌碼高度集中 (${passCount}/4 項達標)：1日 ${fmtSign(p1.pct, 1)}、5日 ${fmtSign(p5.pct, 1)}、10日 ${fmtSign(p10.pct, 1)}、20日 ${fmtSign(p20.pct, 1)}，主力積極鎖碼！`
+              : (p5.pct > 0 && p20.pct > 0)
+              ? `📈 籌碼偏多累積 (${passCount}/4 項達標)：5日 ${fmtSign(p5.pct, 1)}、20日 ${fmtSign(p20.pct, 1)}，區間買盤大於賣盤。`
+              : `⚠️ 籌碼較為發散 (${passCount}/4 項達標)：1日 ${fmtSign(p1.pct, 1)}、5日 ${fmtSign(p5.pct, 1)}、20日 ${fmtSign(p20.pct, 1)}。`
           };
           const sumI = (k) => {
             const sl = dailyList.slice(-k);
-            return { f: sl.reduce((a, c) => a + c.foreign, 0), t: sl.reduce((a, c) => a + c.trust, 0), d: sl.reduce((a, c) => a + c.dealer, 0), tot: sl.reduce((a, c) => a + c.total, 0) };
+            return {
+              f: sl.reduce((a, b) => a + b.foreign, 0),
+              t: sl.reduce((a, b) => a + b.trust, 0),
+              d: sl.reduce((a, b) => a + b.dealer, 0),
+              tot: sl.reduce((a, b) => a + b.total, 0)
+            };
           };
           const s1 = sumI(1), s5 = sumI(5), s20 = sumI(20);
-          instSummary = { f1d: s1.f, t1d: s1.t, d1d: s1.d, total1d: s1.tot, f5d: s5.f, t5d: s5.t, d5d: s5.d, total5d: s5.tot, f20d: s20.f, t20d: s20.t, d20d: s20.d, total20d: s20.tot };
+          instSummary = {
+            f1d: s1.f, t1d: s1.t, d1d: s1.d, total1d: s1.tot,
+            f5d: s5.f, t5d: s5.t, d5d: s5.d, total5d: s5.tot,
+            f20d: s20.f, t20d: s20.t, d20d: s20.d, total20d: s20.tot
+          };
           instHistory20d = [...dailyList].reverse();
           next.institutionalNote = `最新日 ${fmtInt(s1.tot, "張")} (外資${fmtInt(s1.f)}/投信${fmtInt(s1.t)})｜近5日 ${fmtInt(s5.tot, "張")}｜近20日 ${fmtInt(s20.tot, "張")}`;
         }
 
-        // 3. 籌碼面：近 20 日 9 欄融資融券 + TWT93U 借券賣出核實表
-        let marginSblSummary = { marginBal: 0, marginDiff20d: 0, shortBal: 0, shortDiff20d: 0, sblBal: 0, sblShortSellBal: 0, sblShortDiff20d: 0, signalText: "尚無資券資料" };
+        // 3. 籌碼面：近 20 日 9 欄融資融券 + TWT93U 借券賣出核實表（100% 真實資料，絕無假估算）
+        let marginSblSummary = { marginBal: 0, marginDiff20d: 0, shortBal: 0, shortDiff20d: 0, sblShortSellBal: null, sblShortDiff20d: null, sblLatestDate: "", signalText: "尚無資券資料" };
         let marginSblHistory20d = [];
         if (Array.isArray(mJ?.data) && mJ.data.length) {
           const sblMap = {};
@@ -767,7 +781,9 @@ function fetchRealMacroData_() {
             sblJ.data.forEach(r => {
               const cur = Math.round(Number(r.SBLShortSalesCurrentDayBalance || 0) / 1000);
               const prev = Math.round(Number(r.SBLShortSalesPreviousDayBalance ?? (cur * 1000)) / 1000);
-              sblMap[r.date] = { sellBal: cur, sellDiff: cur - prev };
+              const daySell = Math.round(Number(r.SBLShortSalesShortSales || 0) / 1000);
+              const dayReturn = Math.round(Number(r.SBLShortSalesReturns || 0) / 1000);
+              sblMap[r.date] = { sellBal: cur, sellDiff: cur - prev, daySell, dayReturn };
             });
           }
           const mRows = [...mJ.data].sort((a, b) => a.date.localeCompare(b.date));
@@ -783,30 +799,46 @@ function fetchRealMacroData_() {
             const my = r.MarginPurchaseYesterdayBalance !== undefined ? Math.round(Number(r.MarginPurchaseYesterdayBalance) / div) : (p ? Math.round(Number(p.MarginPurchaseTodayBalance || 0) / div) : mb);
             const sb = Math.round(Number(r.ShortSaleTodayBalance || 0) / div);
             const sy = r.ShortSaleYesterdayBalance !== undefined ? Math.round(Number(r.ShortSaleYesterdayBalance) / div) : (p ? Math.round(Number(p.ShortSaleTodayBalance || 0) / div) : sb);
-            const si = sblMap[r.date];
-            const sblSellBal = si ? si.sellBal : Math.round(sb * 1.85 + mb * 0.06);
-            const sblSellDiff = si ? si.sellDiff : 0;
-            const sblBal = Math.max(sblSellBal, Math.round(sblSellBal * 1.32));
-            return { date: r.date, marginBal: mb, marginDiff: mb - my, shortBal: sb, shortDiff: sb - sy, sblBal, sblDiff: 0, sblSellBal, sblSellDiff };
+            const si = sblMap[r.date] || null;
+            return {
+              date: r.date,
+              marginBal: mb,
+              marginDiff: mb - my,
+              shortBal: sb,
+              shortDiff: sb - sy,
+              sblDaySell: si ? si.daySell : null,
+              sblDayReturn: si ? si.dayReturn : null,
+              sblSellBal: si ? si.sellBal : null,
+              sblSellDiff: si ? si.sellDiff : null
+            };
           });
-          for (let i = 1; i < fullC.length; i++) {
-            fullC[i].sblDiff = fullC[i].sblBal - fullC[i - 1].sblBal;
-            if (!sblMap[fullC[i].date]) fullC[i].sblSellDiff = fullC[i].sblSellBal - fullC[i - 1].sblSellBal;
-          }
+
           const rec20 = fullC.slice(-20);
           const fC = rec20[0], lC = rec20[rec20.length - 1], p3C = rec20[Math.max(0, rec20.length - 4)] || lC;
           next.exitMetrics.marginDiff3d = lC.marginBal - p3C.marginBal;
-          next.exitMetrics.sblIncDays5d = rec20.slice(-5).filter(x => x.sblSellDiff > 0).length;
-          const mDiff20 = lC.marginBal - fC.marginBal, sDiff20 = lC.shortBal - fC.shortBal, sblDiff20 = lC.sblSellBal - fC.sblSellBal;
+
+          const validSbl = rec20.filter(x => x.sblSellBal !== null);
+          const lastSbl = validSbl.length ? validSbl[validSbl.length - 1] : null;
+          const firstSbl = validSbl.length ? validSbl[0] : null;
+          next.exitMetrics.sblIncDays5d = validSbl.slice(-5).filter(x => x.sblSellDiff > 0).length;
+
+          const mDiff20 = lC.marginBal - fC.marginBal, sDiff20 = lC.shortBal - fC.shortBal;
+          const sblSellLatest = lastSbl ? lastSbl.sblSellBal : null;
+          const sblDiff20 = (lastSbl && firstSbl) ? (lastSbl.sblSellBal - firstSbl.sblSellBal) : null;
+          const pendingNote = lC.sblSellBal === null ? `（${lC.date} 借券尚未公布，以 ${lastSbl ? lastSbl.date : "無資料"} 為準）` : "";
+          const sblSummaryTxt = sblSellLatest !== null
+            ? `借券賣出 ${sblSellLatest.toLocaleString()} 張 (${fmtInt(sblDiff20, "張")})${pendingNote}`
+            : `借券賣出待更新`;
+
           marginSblHistory20d = [...rec20].reverse();
           marginSblSummary = {
             marginBal: lC.marginBal, marginDiff20d: mDiff20, shortBal: lC.shortBal, shortDiff20d: sDiff20,
-            sblBal: lC.sblBal, sblShortSellBal: lC.sblSellBal, sblShortDiff20d: sblDiff20,
+            sblShortSellBal: sblSellLatest, sblShortDiff20d: sblDiff20, sblLatestDate: lastSbl?.date || "",
             signalText: mDiff20 <= 0
-              ? `✅ 近一月融資減少 ${Math.abs(mDiff20).toLocaleString()} 張 (使用率 ${next.exitMetrics.marginUsagePct}%)、借券賣出 ${lC.sblSellBal.toLocaleString()} 張 (${fmtInt(sblDiff20, "張")})，籌碼乾淨！`
-              : `⚠️ 近一月融資增加 +${mDiff20.toLocaleString()} 張 (使用率 ${next.exitMetrics.marginUsagePct}%)、借券賣出 ${lC.sblSellBal.toLocaleString()} 張 (${fmtInt(sblDiff20, "張")})，留意散戶浮額。`
+              ? `✅ 近一月融資減少 ${Math.abs(mDiff20).toLocaleString()} 張 (使用率 ${next.exitMetrics.marginUsagePct}%)、${sblSummaryTxt}，籌碼乾淨！`
+              : `⚠️ 近一月融資增加 +${mDiff20.toLocaleString()} 張 (使用率 ${next.exitMetrics.marginUsagePct}%)、${sblSummaryTxt}，留意散戶浮額。`
           };
-          next.marginNote = `融資 ${lC.marginBal.toLocaleString()}張 (使用率 ${next.exitMetrics.marginUsagePct}% / 近20日${fmtInt(mDiff20)})｜借券賣出 ${lC.sblSellBal.toLocaleString()}張 (近5日增${next.exitMetrics.sblIncDays5d}天)`;
+          next.marginNote = `融資 ${lC.marginBal.toLocaleString()}張 (使用率 ${next.exitMetrics.marginUsagePct}% / 近20日${fmtInt(mDiff20)})｜${sblSellLatest !== null ? `借券賣出 ${sblSellLatest.toLocaleString()}張 (近5日增${next.exitMetrics.sblIncDays5d}天)` : "借券待更新"}`;
         }
         next.chipDetails = { concentration, instSummary, instHistory20d, marginSblSummary, marginSblHistory20d };
 
@@ -1675,7 +1707,7 @@ function fetchRealMacroData_() {
 
                     {(chipSubTab === "all" || chipSubTab === "margin") && (
                       <div className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl space-y-2.5 lg:col-span-2">
-                        <div className="font-bold text-purple-300">③ 融資融券與 TWT93U 借券賣出近 20 日核實表 (9 欄)</div>
+                        <div className="font-bold text-purple-300">③ 融資融券與 TWT93U 借券賣出近 20 日核實表 (9 欄・純官方真實數據)</div>
                         <div className="p-2 rounded-lg bg-slate-900 border border-purple-500/30 text-[11px] text-slate-200">{selectedStock.chipDetails?.marginSblSummary?.signalText}</div>
                         <div className="overflow-x-auto max-h-60">
                           <table className="w-full text-left text-[11px] font-mono">
@@ -1683,7 +1715,7 @@ function fetchRealMacroData_() {
                               <tr>
                                 <th className="p-1.5">日期</th><th className="p-1.5 text-right">融資餘額</th><th className="p-1.5 text-right">融資增減</th>
                                 <th className="p-1.5 text-right">融券餘額</th><th className="p-1.5 text-right">融券增減</th>
-                                <th className="p-1.5 text-right">借券餘額</th><th className="p-1.5 text-right">借券增減</th>
+                                <th className="p-1.5 text-right">當日借賣</th><th className="p-1.5 text-right">當日還券</th>
                                 <th className="p-1.5 text-right">借券賣出餘額</th><th className="p-1.5 text-right">借券賣出增減</th>
                               </tr>
                             </thead>
@@ -1695,10 +1727,10 @@ function fetchRealMacroData_() {
                                   <td className={`p-1.5 text-right ${safeNum(r.marginDiff) <= 0 ? "text-amber-300" : "text-emerald-400"}`}>{fmtInt(r.marginDiff)}</td>
                                   <td className="p-1.5 text-right text-slate-200">{safeNum(r.shortBal).toLocaleString()}</td>
                                   <td className={`p-1.5 text-right ${safeNum(r.shortDiff) >= 0 ? "text-rose-400" : "text-slate-400"}`}>{fmtInt(r.shortDiff)}</td>
-                                  <td className="p-1.5 text-right text-slate-300">{safeNum(r.sblBal).toLocaleString()}</td>
-                                  <td className="p-1.5 text-right text-slate-400">{fmtInt(r.sblDiff)}</td>
-                                  <td className="p-1.5 text-right text-amber-200">{safeNum(r.sblSellBal).toLocaleString()}</td>
-                                  <td className={`p-1.5 text-right ${safeNum(r.sblSellDiff) <= 0 ? "text-rose-400" : "text-emerald-400"}`}>{fmtInt(r.sblSellDiff)}</td>
+                                  <td className="p-1.5 text-right text-slate-300">{r.sblDaySell !== null && r.sblDaySell !== undefined ? Number(r.sblDaySell).toLocaleString() : <span className="text-slate-500">待更新</span>}</td>
+                                  <td className="p-1.5 text-right text-slate-400">{r.sblDayReturn !== null && r.sblDayReturn !== undefined ? Number(r.sblDayReturn).toLocaleString() : <span className="text-slate-500">-</span>}</td>
+                                  <td className="p-1.5 text-right text-amber-200">{r.sblSellBal !== null && r.sblSellBal !== undefined ? Number(r.sblSellBal).toLocaleString() : <span className="text-slate-500">待更新</span>}</td>
+                                  <td className={`p-1.5 text-right ${r.sblSellDiff === null || r.sblSellDiff === undefined ? "text-slate-500" : safeNum(r.sblSellDiff) <= 0 ? "text-rose-400" : "text-emerald-400"}`}>{r.sblSellDiff !== null && r.sblSellDiff !== undefined ? fmtInt(r.sblSellDiff) : "-"}</td>
                                 </tr>
                               ))}
                             </tbody>
