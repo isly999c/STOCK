@@ -339,6 +339,12 @@
 // ============================================================================
 var JOURNAL_SHEET_NAME = "交易復盤與平倉日誌";
 
+// 首次升級請在上方選單選取 authorizeExternal 並按一次「▶ 執行」完成外部連線授權
+function authorizeExternal() {
+  UrlFetchApp.fetch("https://stockchannelnew.sinotrade.com.tw/z/zc/zco/zco.djhtm?a=2330");
+  SpreadsheetApp.getActiveSpreadsheet();
+}
+
 function doGet(e) {
   try {
     var p = (e && e.parameter) ? e.parameter : {};
@@ -375,10 +381,11 @@ function fetchBrokerPageProxy_(mode, p) {
     var days = Number(p.days || 1);
     var sDate = String(p.start || "").trim();
     var eDate = String(p.end || "").trim();
+    var djPeriodMap = { 1: 1, 5: 2, 10: 3, 20: 4, 40: 5, 60: 6, 120: 7, 240: 8 };
     if (sDate && eDate) {
       pathQuery = "/z/zc/zco/zco.djhtm?a=" + encodeURIComponent(code) + "&e=" + encodeURIComponent(sDate) + "&f=" + encodeURIComponent(eDate);
-    } else if (days > 1) {
-      pathQuery = "/z/zc/zco/zco.djhtm?a=" + encodeURIComponent(code) + "&c=1&d=" + days;
+    } else if (days > 1 && djPeriodMap[days]) {
+      pathQuery = "/z/zc/zco/zco.djhtm?a=" + encodeURIComponent(code) + "&b=" + djPeriodMap[days];
     } else {
       pathQuery = "/z/zc/zco/zco.djhtm?a=" + encodeURIComponent(code);
     }
@@ -1493,18 +1500,64 @@ function fetchRealMacroData_() {
                 return { name, bhid, bParam, rawQuery };
             };
 
-            const fetchStockBrokerTop = async ({ code, days = 5, startDate = "", endDate = "", cloudUrl = "", forceRefresh = false } = {}) => {
+            let TRADING_DATES_CACHE = null;
+
+            // 取得台股真實開盤交易日清單，精準換算近 N 個交易日的起迄日期 (e=起日 & f=迄日)，確保現有 GAS 與券商網頁 100% 精確區分 1/5/10/20/60 日
+            const resolveExactTradingRange = async (nDays, finmindToken = "") => {
+                const daysNum = Math.max(1, Number(nDays || 1));
+                if (!TRADING_DATES_CACHE || (Date.now() - TRADING_DATES_CACHE.ts > 6 * 60 * 60 * 1000)) {
+                    const start160 = new Date(Date.now() - 165 * 86400000).toISOString().slice(0, 10);
+                    const tokParam = finmindToken && finmindToken.trim() ? `&token=${encodeURIComponent(finmindToken.trim())}` : "";
+                    const res = await fetchFinMindJson(
+                        `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=TAIEX&start_date=${start160}${tokParam}`,
+                        7000, false, 6 * 60 * 60 * 1000
+                    );
+                    const list = Array.isArray(res.data?.data)
+                        ? res.data.data.filter(r => Number(r.close) > 0).map(r => String(r.date)).sort()
+                        : [];
+                    if (list.length >= 20) {
+                        TRADING_DATES_CACHE = { ts: Date.now(), list };
+                    }
+                }
+
+                if (TRADING_DATES_CACHE && TRADING_DATES_CACHE.list.length >= daysNum) {
+                    const list = TRADING_DATES_CACHE.list;
+                    return {
+                        start: list[list.length - daysNum],
+                        end: list[list.length - 1]
+                    };
+                }
+
+                // 若無 TAIEX 快取，以排除週末之工作日精準回推保底
+                const cur = new Date();
+                // 若為週末先退回週五
+                while (cur.getDay() === 0 || cur.getDay() === 6) {
+                    cur.setDate(cur.getDate() - 1);
+                }
+                const endIso = cur.toISOString().slice(0, 10);
+                let rem = daysNum - 1;
+                while (rem > 0) {
+                    cur.setDate(cur.getDate() - 1);
+                    if (cur.getDay() !== 0 && cur.getDay() !== 6) rem--;
+                }
+                const startIso = cur.toISOString().slice(0, 10);
+                return { start: startIso, end: endIso };
+            };
+
+            const DJ_PERIOD_CODE_MAP = { 1: 1, 5: 2, 10: 3, 20: 4, 40: 5, 60: 6, 120: 7, 240: 8 };
+
+            const fetchStockBrokerTop = async ({ code, days = 5, startDate = "", endDate = "", cloudUrl = "", finmindToken = "", forceRefresh = false } = {}) => {
                 const cleanCode = String(code || "").trim().toUpperCase();
                 if (!cleanCode) return { error: "請輸入有效股票代號" };
 
-                const cacheKey = `TOP_${cleanCode}_${days}_${startDate}_${endDate}`;
+                const cacheKey = `TOP_V2_${cleanCode}_${days}_${startDate}_${endDate}`;
                 const now = Date.now();
                 if (!forceRefresh && BROKER_MEM_CACHE.has(cacheKey)) {
                     const hit = BROKER_MEM_CACHE.get(cacheKey);
                     if (now - hit.ts < 15 * 60 * 1000) return { ...hit.data, fromCache: true };
                 }
 
-                // 通道 0（0.1秒極速免設定）：若查詢近 1 日或近 5 日，優先秒讀 GitHub Actions 產出之同網域 ./broker_snapshot.json
+                // 通道 0（0.1秒極速免設定）：若查詢近 1 日或近 5 日且未強制重抓，優先秒讀 GitHub Actions 產出之同網域 ./broker_snapshot.json
                 const dayKey = !startDate && !endDate ? String(Number(days)) : "";
                 if ((dayKey === "1" || dayKey === "5") && (!forceRefresh || !String(cloudUrl || "").trim())) {
                     const snap = await loadStaticBrokerSnapshot(forceRefresh);
@@ -1537,7 +1590,7 @@ function fetchRealMacroData_() {
                         const snapResult = {
                             code: cleanCode,
                             days: Number(days),
-                            reportDateText: snapHit.dt || `近 ${days} 個交易日`,
+                            reportDateText: Number(days) > 1 ? `近 ${days} 個交易日（截至 ${snapHit.dt || "最新"}）` : (snapHit.dt || "最新交易日"),
                             source: snap.source || "GitHub Actions 盤後快照（永豐金/富邦真實整張申報）",
                             gasNeedsUpgrade: false,
                             topBuys,
@@ -1553,16 +1606,26 @@ function fetchRealMacroData_() {
                     }
                 }
 
+                // 若未指定自訂起迄日且 days > 1，自動解析精準交易日起迄區間傳入 start & end，無須重部署舊版 GAS 即可 100% 精確切換天數！
+                let effStart = String(startDate || "").trim();
+                let effEnd = String(endDate || "").trim();
+                if (!effStart && !effEnd && Number(days) > 1) {
+                    const resolved = await resolveExactTradingRange(Number(days), finmindToken);
+                    effStart = resolved.start;
+                    effEnd = resolved.end;
+                }
+
+                const bPeriod = DJ_PERIOD_CODE_MAP[Number(days)] || 1;
                 let pathQuery = `/z/zc/zco/zco.djhtm?a=${encodeURIComponent(cleanCode)}`;
-                if (startDate && endDate) {
-                    pathQuery = `/z/zc/zco/zco.djhtm?a=${encodeURIComponent(cleanCode)}&e=${encodeURIComponent(startDate)}&f=${encodeURIComponent(endDate)}`;
+                if (effStart && effEnd) {
+                    pathQuery = `/z/zc/zco/zco.djhtm?a=${encodeURIComponent(cleanCode)}&e=${encodeURIComponent(effStart)}&f=${encodeURIComponent(effEnd)}`;
                 } else if (Number(days) > 1) {
-                    pathQuery = `/z/zc/zco/zco.djhtm?a=${encodeURIComponent(cleanCode)}&c=1&d=${Number(days)}`;
+                    pathQuery = `/z/zc/zco/zco.djhtm?a=${encodeURIComponent(cleanCode)}&b=${bPeriod}`;
                 }
 
                 const fetched = await fetchDjBig5Html({
                     mode: "top",
-                    params: { code: cleanCode, days, start: startDate, end: endDate },
+                    params: { code: cleanCode, days, start: effStart, end: effEnd },
                     pathQuery,
                     cloudUrl
                 });
@@ -1579,8 +1642,11 @@ function fetchRealMacroData_() {
 
                 const doc = new DOMParser().parseFromString(fetched.html, "text/html");
                 const fullText = String(doc.body?.textContent || "");
-                const dateRangeMatch = fullText.match(/資料日期\s*[:：]\s*([0-9/\s~～\-]+)/) || fullText.match(/(\d{2,4}\/\d{1,2}\/\d{1,2}(?:\s*[~～\-]\s*\d{2,4}\/\d{1,2}\/\d{1,2})?)/);
-                const reportDateText = dateRangeMatch ? dateRangeMatch[1].trim() : (startDate && endDate ? `${startDate} ~ ${endDate}` : `近 ${days} 個交易日`);
+                const updMatch = fullText.match(/最後更新日\s*[:：]\s*(\d{2,4}\/\d{1,2}\/\d{1,2})/) || fullText.match(/(\d{2,4}\/\d{1,2}\/\d{1,2})/);
+                const latestDayStr = updMatch ? updMatch[1].trim() : "";
+                const reportDateText = (effStart && effEnd && Number(days) > 1)
+                    ? `${effStart.replace(/-/g, "/")} ~ ${effEnd.replace(/-/g, "/")}（近 ${days} 個交易日）`
+                    : (latestDayStr || `近 ${days} 個交易日`);
 
                 let mainTable = doc.querySelector("#oMainTable");
                 if (!mainTable) {
@@ -3647,6 +3713,7 @@ function fetchRealMacroData_() {
                     code,
                     days: daysVal,
                     cloudUrl,
+                    finmindToken,
                     forceRefresh: force
                 });
                 setTopData(res);
