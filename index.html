@@ -315,19 +315,95 @@
                 }
             ];
 
+            // 常見關鍵主力 / 外資 / 隔日沖券商分點快選清單（供單一分點真實進出歷史快速切換）
+            const POPULAR_BROKER_BRANCHES = [
+                { code: "980h", bhid: "9800", name: "980h 元大-台北", tag: "主力大戶" },
+                { code: "9268", bhid: "9200", name: "9268 凱基-台北", tag: "關鍵主力/隔日沖" },
+                { code: "9200", bhid: "9200", name: "9200 凱基總公司", tag: "本土龍頭" },
+                { code: "9800", bhid: "9800", name: "9800 元大總公司", tag: "本土龍頭" },
+                { code: "9600", bhid: "9600", name: "9600 富邦總公司", tag: "本土主力" },
+                { code: "8440", bhid: "8440", name: "8440 摩根大通", tag: "外資主力" },
+                { code: "1470", bhid: "1470", name: "1470 台灣摩根士丹利", tag: "外資大摩" },
+                { code: "1480", bhid: "1480", name: "1480 美商高盛", tag: "外資主力" },
+                { code: "1440", bhid: "1440", name: "1440 美林證券", tag: "外資量化" },
+                { code: "1650", bhid: "1650", name: "1650 新加坡商瑞銀", tag: "外資主力" },
+                { code: "1590", bhid: "1590", name: "1590 花旗環球", tag: "外資主力" },
+                { code: "9A00", bhid: "9A00", name: "9A00 永豐金總公司", tag: "本土主力" },
+                { code: "9216", bhid: "9200", name: "9216 凱基-松山", tag: "隔日沖觀察" },
+                { code: "9658", bhid: "9600", name: "9658 富邦-建國", tag: "隔日沖觀察" }
+            ];
+
             const APPS_SCRIPT_CODE = `// ============================================================================
-// 台股籌碼監控系統 v5.1 — Google Apps Script 雲端後端 (含全市場主流突破直連 + 策略參數同步)
+// 台股籌碼監控系統 v5.2 — Google Apps Script 雲端後端
+// (支援：全市場主流突破直連 + 前15大真實主力分點排行 + 單一分點真實每日張數明細 + 策略參數同步)
 // ============================================================================
 var JOURNAL_SHEET_NAME = "交易復盤與平倉日誌";
 
 function doGet(e) {
   try {
-    if (e && e.parameter && e.parameter.action === "macro") return jsonOut(fetchRealMacroData_());
-    if (e && e.parameter && e.parameter.action === "hot_market") return jsonOut(fetchHotMarketData_());
+    var p = (e && e.parameter) ? e.parameter : {};
+    if (p.action === "macro") return jsonOut(fetchRealMacroData_());
+    if (p.action === "hot_market") return jsonOut(fetchHotMarketData_());
+    if (p.action === "broker_top") return jsonOut(fetchBrokerPageProxy_("top", p));
+    if (p.action === "broker_detail") return jsonOut(fetchBrokerPageProxy_("detail", p));
     var sh = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
     var raw = sh.getRange("A1").getValue();
     return raw ? ContentService.createTextOutput(String(raw)).setMimeType(ContentService.MimeType.JSON) : jsonOut({ status: "empty", stocks: [] });
   } catch (err) { return jsonOut({ status: "error", message: String(err) }); }
+}
+
+// 抓取公開券商理財網 (MoneyDJ Big5 伺服器直出 HTML，100% 官方真實申報買賣張數，無任何估算值)
+function fetchBrokerPageProxy_(mode, p) {
+  var code = String(p.code || "2330").trim();
+  var hosts = [
+    { label: "富邦證券籌碼系統", base: "https://fubon-ebrokerdj.fbs.com.tw" },
+    { label: "華南永昌籌碼系統", base: "https://just2.entrust.com.tw" },
+    { label: "統一證券籌碼系統", base: "https://vip.pscnet.com.tw" }
+  ];
+  var pathQuery = "";
+  if (mode === "detail") {
+    if (p.rawQuery) {
+      pathQuery = "/z/zc/zco/zco0/zco0.djhtm?" + String(p.rawQuery);
+    } else {
+      var bhid = encodeURIComponent(String(p.bhid || ""));
+      var bHex = encodeURIComponent(String(p.b || ""));
+      var dStart = encodeURIComponent(String(p.start || ""));
+      var dEnd = encodeURIComponent(String(p.end || ""));
+      pathQuery = "/z/zc/zco/zco0/zco0.djhtm?A=" + encodeURIComponent(code) + "&BHID=" + bhid + "&b=" + bHex + "&C=1" + (dStart && dEnd ? ("&D=" + dStart + "&E=" + dEnd) : "") + "&ver=V3";
+    }
+  } else {
+    var days = Number(p.days || 1);
+    var sDate = String(p.start || "").trim();
+    var eDate = String(p.end || "").trim();
+    if (sDate && eDate) {
+      pathQuery = "/z/zc/zco/zco.djhtm?a=" + encodeURIComponent(code) + "&e=" + encodeURIComponent(sDate) + "&f=" + encodeURIComponent(eDate);
+    } else if (days > 1) {
+      pathQuery = "/z/zc/zco/zco.djhtm?a=" + encodeURIComponent(code) + "&c=1&d=" + days;
+    } else {
+      pathQuery = "/z/zc/zco/zco.djhtm?a=" + encodeURIComponent(code);
+    }
+  }
+  var headers = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8"
+  };
+  var lastErr = "";
+  for (var i = 0; i < hosts.length; i++) {
+    try {
+      var res = UrlFetchApp.fetch(hosts[i].base + pathQuery, { headers: headers, muteHttpExceptions: true, followRedirects: true });
+      if (res.getResponseCode() === 200) {
+        var html = res.getContentText("Big5");
+        if (html && (html.indexOf("oMainTable") !== -1 || html.indexOf("買超券商") !== -1 || html.indexOf("買賣超") !== -1)) {
+          return { status: "success", source: "GAS雲端直連・" + hosts[i].label, html: html };
+        }
+      }
+      lastErr = "HTTP " + res.getResponseCode();
+    } catch (e) {
+      lastErr = String(e);
+    }
+  }
+  return { status: "error", message: "無法取得公開分點頁面 (" + lastErr + ")" };
 }
 
 function fetchHotMarketData_() {
@@ -471,7 +547,7 @@ function fetchRealMacroData_() {
                 K_FINMIND, K_GEMINI, K_CAP, K_BLACKLIST, K_BUDGET, K_STRATEGY_PARAMS, K_BT_HISTORY,
                 DEFAULT_ACCOUNTS, DEFAULT_STRATEGY_PARAMS, INDUSTRY_SECTORS, LEADER_CODE_SET,
                 DEFAULT_MACRO, DEFAULT_JOURNAL, STOCK_DIR, SCREENER_POOLS, RADAR_SECTOR_GROUPS, BROKER_RULES_TEXT,
-                INITIAL_STOCKS, APPS_SCRIPT_CODE
+                POPULAR_BROKER_BRANCHES, INITIAL_STOCKS, APPS_SCRIPT_CODE
             };
         })();
 
@@ -1238,11 +1314,529 @@ function fetchRealMacroData_() {
                 return snapshot;
             };
 
+            // =========================================================================
+            // 外部免登入真實分點網址產生器 ＋ 純真實張數版主力分點解析引擎（無任何估算均價與損益）
+            // =========================================================================
+            const getExternalBrokerLinks = (rawCode) => {
+                const c = encodeURIComponent(String(rawCode || "").trim().toUpperCase());
+                return [
+                    { id: "wantgoo", label: "玩股網（查真實分點買賣均價）", shortLabel: "↗ 玩股網均價", url: `https://www.wantgoo.com/stock/${c}/major-investors/branch-buysell` },
+                    { id: "fubon", label: "富邦 DJ 主力進出原始表", shortLabel: "↗ 富邦主力表", url: `https://fubon-ebrokerdj.fbs.com.tw/z/zc/zco/zco.djhtm?a=${c}` },
+                    { id: "histock", label: "HiStock 嗨投資分點籌碼", shortLabel: "↗ HiStock分點", url: `https://histock.tw/stock/branch.aspx?no=${c}` },
+                    { id: "smbroker", label: "SM籌碼（逐價明細與當沖查詢・已自動複製股號）", shortLabel: "↗ SM籌碼", url: `https://smbroker.app`, copyCodeFirst: true }
+                ];
+            };
+
+            const BROKER_MEM_CACHE = new Map();
+
+            const encodeBrokerIdToUtf16Hex = (str) => {
+                const s = String(str || "").trim();
+                let out = "";
+                for (let i = 0; i < s.length; i++) {
+                    out += s.charCodeAt(i).toString(16).padStart(4, "0").toUpperCase();
+                }
+                return out;
+            };
+
+            const guessBhidFromBrokerCode = (rawBrokerCode) => {
+                const c = String(rawBrokerCode || "").trim();
+                if (!c) return "";
+                const hit = (window.TW_CONSTANTS?.POPULAR_BROKER_BRANCHES || []).find(
+                    x => x.code.toLowerCase() === c.toLowerCase()
+                );
+                if (hit) return hit.bhid;
+                const prefix2 = c.slice(0, 2).toUpperCase();
+                const megaMap = { "98": "9800", "92": "9200", "96": "9600", "9A": "9A00", "91": "9100", "85": "8560", "81": "8150", "77": "7790", "70": "7000", "61": "6160", "59": "5920", "58": "5850" };
+                if (megaMap[prefix2]) return megaMap[prefix2];
+                return c.length >= 3 ? (c.slice(0, 3) + "0") : c;
+            };
+
+            const normalizeDjDateStr = (raw) => {
+                const s = String(raw || "").trim().replace(/\./g, "/").replace(/-/g, "/");
+                const m = s.match(/(\d{2,4})\/(\d{1,2})\/(\d{1,2})/);
+                if (!m) return "";
+                let y = parseInt(m[1], 10);
+                if (y < 1911) y += 1911;
+                const mm = String(parseInt(m[2], 10)).padStart(2, "0");
+                const dd = String(parseInt(m[3], 10)).padStart(2, "0");
+                return `${y}-${mm}-${dd}`;
+            };
+
+            // 雙軌抓取 MoneyDJ Big5 頁面：優先走 Google Apps Script 雲端直連，若未設定或舊版 GAS 則自動透過瀏覽器 ArrayBuffer + Big5 解碼備援
+            const fetchDjBig5Html = async ({ mode, params = {}, pathQuery = "", cloudUrl = "" }) => {
+                const trimmedCloud = String(cloudUrl || "").trim();
+                let gasNeedsUpgrade = false;
+
+                if (trimmedCloud) {
+                    try {
+                        const qs = Object.entries({ action: mode === "detail" ? "broker_detail" : "broker_top", ...params, _t: Date.now() })
+                            .filter(([, v]) => v !== undefined && v !== null && v !== "")
+                            .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+                            .join("&");
+                        const gasUrl = `${trimmedCloud}${trimmedCloud.includes("?") ? "&" : "?"}${qs}`;
+                        const gasRes = await safeFetchJson(gasUrl, 10000);
+                        if (gasRes && gasRes.status === "success" && typeof gasRes.html === "string" && gasRes.html.length > 200) {
+                            return { html: gasRes.html, source: gasRes.source || "Google Apps Script 雲端直連", gasNeedsUpgrade: false };
+                        }
+                        if (gasRes && (Array.isArray(gasRes.stocks) || gasRes.status === "empty")) {
+                            gasNeedsUpgrade = true;
+                        }
+                    } catch (_) { }
+                }
+
+                const hosts = [
+                    { label: "富邦證券公開籌碼表", base: "https://fubon-ebrokerdj.fbs.com.tw" },
+                    { label: "華南永昌公開籌碼表", base: "https://just2.entrust.com.tw" },
+                    { label: "統一證券公開籌碼表", base: "https://vip.pscnet.com.tw" }
+                ];
+                const proxyBuilders = [
+                    (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
+                    (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
+                    (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`
+                ];
+
+                for (const h of hosts) {
+                    const fullTarget = h.base + pathQuery;
+                    for (const buildPx of proxyBuilders) {
+                        const pxUrl = buildPx(fullTarget);
+                        const ctrl = new AbortController();
+                        const timer = setTimeout(() => ctrl.abort(), 8500);
+                        try {
+                            const res = await fetch(pxUrl, { signal: ctrl.signal });
+                            clearTimeout(timer);
+                            if (!res.ok) continue;
+                            const buf = await res.arrayBuffer();
+                            if (!buf || buf.byteLength < 300) continue;
+                            let decoded = "";
+                            try {
+                                decoded = new TextDecoder("big5").decode(buf);
+                            } catch (_) {
+                                decoded = new TextDecoder("utf-8").decode(buf);
+                            }
+                            if (decoded && (decoded.includes("oMainTable") || decoded.includes("買超券商") || decoded.includes("買賣超"))) {
+                                return { html: decoded, source: `${h.label} (即時通道)`, gasNeedsUpgrade };
+                            }
+                        } catch (_) {
+                            clearTimeout(timer);
+                        }
+                    }
+                }
+
+                return { html: "", source: "", gasNeedsUpgrade, error: "目前公開籌碼連線忙碌中，建議點選上方「↗ 玩股網均價 / 富邦主力表」查看，或至【雲端與設定】更新 Apps Script v5.2 後端以獲得最穩直連速度。" };
+            };
+
+            const extractBrokerCellInfo = (td) => {
+                if (!td) return null;
+                let name = "";
+                let bhid = "";
+                let bParam = "";
+                let rawQuery = "";
+
+                const aTag = td.querySelector("a");
+                if (aTag) {
+                    name = String(aTag.textContent || "").replace(/\s+/g, "").trim();
+                    const href = String(aTag.getAttribute("href") || "");
+                    const qIdx = href.indexOf("?");
+                    if (qIdx !== -1) {
+                        const qStr = href.slice(qIdx + 1);
+                        rawQuery = qStr;
+                        const sp = new URLSearchParams(qStr);
+                        bhid = sp.get("BHID") || sp.get("bhid") || "";
+                        bParam = sp.get("b") || sp.get("B") || "";
+                    }
+                }
+                if (!name) {
+                    const sc = td.querySelector("script");
+                    if (sc && sc.textContent) {
+                        const m = sc.textContent.match(/GenLink\w*\(\s*['"]([^'"]*)['"]\s*,\s*['"]([^'"]*)['"](?:\s*,\s*['"]([^'"]*)['"])?\s*\)/i);
+                        if (m) {
+                            if (m[3]) {
+                                bhid = m[1];
+                                bParam = m[2];
+                                name = m[3].trim();
+                            } else {
+                                bhid = m[1];
+                                name = m[2].trim();
+                            }
+                        }
+                    }
+                }
+                if (!name) {
+                    name = String(td.textContent || "").replace(/GenLink[^;]+;?/gi, "").replace(/\s+/g, "").trim();
+                }
+                if (!name || name === "--" || name === "無" || name.includes("買超券商") || name.includes("賣超券商") || name.includes("合計") || name.includes("平均")) {
+                    return null;
+                }
+                return { name, bhid, bParam, rawQuery };
+            };
+
+            const fetchStockBrokerTop = async ({ code, days = 5, startDate = "", endDate = "", cloudUrl = "", forceRefresh = false } = {}) => {
+                const cleanCode = String(code || "").trim().toUpperCase();
+                if (!cleanCode) return { error: "請輸入有效股票代號" };
+
+                const cacheKey = `TOP_${cleanCode}_${days}_${startDate}_${endDate}`;
+                const now = Date.now();
+                if (!forceRefresh && BROKER_MEM_CACHE.has(cacheKey)) {
+                    const hit = BROKER_MEM_CACHE.get(cacheKey);
+                    if (now - hit.ts < 15 * 60 * 1000) return { ...hit.data, fromCache: true };
+                }
+
+                let pathQuery = `/z/zc/zco/zco.djhtm?a=${encodeURIComponent(cleanCode)}`;
+                if (startDate && endDate) {
+                    pathQuery = `/z/zc/zco/zco.djhtm?a=${encodeURIComponent(cleanCode)}&e=${encodeURIComponent(startDate)}&f=${encodeURIComponent(endDate)}`;
+                } else if (Number(days) > 1) {
+                    pathQuery = `/z/zc/zco/zco.djhtm?a=${encodeURIComponent(cleanCode)}&c=1&d=${Number(days)}`;
+                }
+
+                const fetched = await fetchDjBig5Html({
+                    mode: "top",
+                    params: { code: cleanCode, days, start: startDate, end: endDate },
+                    pathQuery,
+                    cloudUrl
+                });
+
+                if (!fetched.html) {
+                    return { error: fetched.error || "無法取得分點排行資料", gasNeedsUpgrade: fetched.gasNeedsUpgrade };
+                }
+
+                const doc = new DOMParser().parseFromString(fetched.html, "text/html");
+                const fullText = String(doc.body?.textContent || "");
+                const dateRangeMatch = fullText.match(/資料日期\s*[:：]\s*([0-9/\s~～\-]+)/) || fullText.match(/(\d{2,4}\/\d{1,2}\/\d{1,2}(?:\s*[~～\-]\s*\d{2,4}\/\d{1,2}\/\d{1,2})?)/);
+                const reportDateText = dateRangeMatch ? dateRangeMatch[1].trim() : (startDate && endDate ? `${startDate} ~ ${endDate}` : `近 ${days} 個交易日`);
+
+                let mainTable = doc.querySelector("#oMainTable");
+                if (!mainTable) {
+                    const tables = Array.from(doc.querySelectorAll("table"));
+                    mainTable = tables.find(tb => tb.textContent.includes("買超券商") && tb.textContent.includes("賣超券商")) || null;
+                }
+                if (!mainTable) {
+                    return { error: `查無【${cleanCode}】之分點進出表格（如為部分特殊標的或剛掛牌可能無分點申報表）`, gasNeedsUpgrade: fetched.gasNeedsUpgrade };
+                }
+
+                const topBuys = [];
+                const topSells = [];
+                let officialTotalBuyNet = null;
+                let officialTotalSellNet = null;
+
+                const rows = Array.from(mainTable.querySelectorAll("tr"));
+                for (const tr of rows) {
+                    const tds = Array.from(tr.children).filter(el => el.tagName === "TD");
+                    if (tds.length === 0) continue;
+                    const rowText = tr.textContent || "";
+
+                    if (rowText.includes("合計買超張數") || rowText.includes("合計賣超張數")) {
+                        const nums = tds.map(td => parseNumClean(td.textContent)).filter(n => Number.isFinite(n));
+                        if (nums.length >= 2) {
+                            officialTotalBuyNet = Math.round(nums[0]);
+                            officialTotalSellNet = -Math.abs(Math.round(nums[1]));
+                        }
+                        continue;
+                    }
+                    if (rowText.includes("平均買超") || rowText.includes("平均賣超") || rowText.includes("買超券商")) {
+                        continue;
+                    }
+
+                    if (tds.length >= 10) {
+                        const buyInfo = extractBrokerCellInfo(tds[0]);
+                        if (buyInfo) {
+                            const buyLots = parseNumClean(tds[1].textContent);
+                            const sellLots = parseNumClean(tds[2].textContent);
+                            const rawNet = parseNumClean(tds[3].textContent);
+                            const ratioPct = parseNumClean(String(tds[4].textContent || "").replace(/%/g, ""));
+                            if (Number.isFinite(buyLots) && Number.isFinite(sellLots)) {
+                                const netLots = Math.round(buyLots - sellLots);
+                                topBuys.push({
+                                    rank: topBuys.length + 1,
+                                    name: buyInfo.name,
+                                    bhid: buyInfo.bhid,
+                                    bParam: buyInfo.bParam,
+                                    rawQuery: buyInfo.rawQuery,
+                                    buyLots: Math.round(buyLots),
+                                    sellLots: Math.round(sellLots),
+                                    netLots: netLots > 0 ? netLots : Math.round(Math.abs(rawNet || 0)),
+                                    ratioPct: Number.isFinite(ratioPct) ? Number(ratioPct.toFixed(2)) : 0
+                                });
+                            }
+                        }
+
+                        const sellInfo = extractBrokerCellInfo(tds[5]);
+                        if (sellInfo) {
+                            const buyLots = parseNumClean(tds[6].textContent);
+                            const sellLots = parseNumClean(tds[7].textContent);
+                            const rawNet = parseNumClean(tds[8].textContent);
+                            const ratioPct = parseNumClean(String(tds[9].textContent || "").replace(/%/g, ""));
+                            if (Number.isFinite(buyLots) && Number.isFinite(sellLots)) {
+                                const netLots = Math.round(buyLots - sellLots);
+                                topSells.push({
+                                    rank: topSells.length + 1,
+                                    name: sellInfo.name,
+                                    bhid: sellInfo.bhid,
+                                    bParam: sellInfo.bParam,
+                                    rawQuery: sellInfo.rawQuery,
+                                    buyLots: Math.round(buyLots),
+                                    sellLots: Math.round(sellLots),
+                                    netLots: netLots < 0 ? netLots : -Math.round(Math.abs(rawNet || 0)),
+                                    ratioPct: Number.isFinite(ratioPct) ? Number(ratioPct.toFixed(2)) : 0
+                                });
+                            }
+                        }
+                    }
+                }
+
+                const sumBuyNet = officialTotalBuyNet !== null ? officialTotalBuyNet : topBuys.reduce((a, x) => a + x.netLots, 0);
+                const sumSellNet = officialTotalSellNet !== null ? officialTotalSellNet : topSells.reduce((a, x) => a + x.netLots, 0);
+                const netDiffTop15 = sumBuyNet + sumSellNet;
+                const sumBuyRatio = Number(topBuys.reduce((a, x) => a + x.ratioPct, 0).toFixed(2));
+                const sumSellRatio = Number(topSells.reduce((a, x) => a + x.ratioPct, 0).toFixed(2));
+
+                const result = {
+                    code: cleanCode,
+                    days,
+                    reportDateText,
+                    source: fetched.source,
+                    gasNeedsUpgrade: fetched.gasNeedsUpgrade,
+                    topBuys,
+                    topSells,
+                    sumBuyNet,
+                    sumSellNet,
+                    netDiffTop15,
+                    sumBuyRatio,
+                    sumSellRatio
+                };
+                if (topBuys.length > 0 || topSells.length > 0) {
+                    BROKER_MEM_CACHE.set(cacheKey, { ts: now, data: result });
+                }
+                return result;
+            };
+
+            const fetchSingleBrokerHistory = async ({
+                code, brokerName = "", brokerCodeInput = "", bhid = "", bParam = "", rawQuery = "",
+                startDate = "", endDate = "", cloudUrl = "", finmindToken = "", forceRefresh = false
+            } = {}) => {
+                const cleanCode = String(code || "").trim().toUpperCase();
+                if (!cleanCode) return { error: "缺少股票代號" };
+
+                let effBhid = String(bhid || "").trim();
+                let effB = String(bParam || "").trim();
+                let effName = String(brokerName || "").trim();
+
+                if (!effB && brokerCodeInput) {
+                    const cleanBrk = String(brokerCodeInput).trim();
+                    effBhid = effBhid || guessBhidFromBrokerCode(cleanBrk);
+                    effB = encodeBrokerIdToUtf16Hex(cleanBrk);
+                    const hitPreset = (window.TW_CONSTANTS?.POPULAR_BROKER_BRANCHES || []).find(
+                        x => x.code.toLowerCase() === cleanBrk.toLowerCase()
+                    );
+                    effName = effName || hitPreset?.name || `分點 ${cleanBrk}`;
+                }
+
+                let queryToSend = "";
+                if (rawQuery) {
+                    const sp = new URLSearchParams(rawQuery);
+                    sp.set("A", cleanCode);
+                    sp.delete("a");
+                    sp.set("C", "1");
+                    if (startDate && endDate) {
+                        sp.set("D", startDate);
+                        sp.set("E", endDate);
+                    }
+                    if (!sp.get("ver")) sp.set("ver", "V3");
+                    effBhid = effBhid || sp.get("BHID") || sp.get("bhid") || "";
+                    effB = effB || sp.get("b") || sp.get("B") || "";
+                    queryToSend = sp.toString();
+                } else {
+                    if (!effBhid && !effB) return { error: "請從排行榜點選分點，或輸入 4 碼券商分點代號（如 980h）" };
+                    const parts = [
+                        `A=${encodeURIComponent(cleanCode)}`,
+                        `BHID=${encodeURIComponent(effBhid)}`,
+                        `b=${encodeURIComponent(effB)}`,
+                        `C=1`
+                    ];
+                    if (startDate && endDate) {
+                        parts.push(`D=${encodeURIComponent(startDate)}`, `E=${encodeURIComponent(endDate)}`);
+                    }
+                    parts.push(`ver=V3`);
+                    queryToSend = parts.join("&");
+                }
+
+                const cacheKey = `DET_${cleanCode}_${queryToSend}`;
+                const now = Date.now();
+                if (!forceRefresh && BROKER_MEM_CACHE.has(cacheKey)) {
+                    const hit = BROKER_MEM_CACHE.get(cacheKey);
+                    if (now - hit.ts < 15 * 60 * 1000) return { ...hit.data, fromCache: true };
+                }
+
+                const priceStart = startDate
+                    ? new Date(new Date(startDate).getTime() - 110 * 86400000).toISOString().slice(0, 10)
+                    : new Date(Date.now() - 280 * 86400000).toISOString().slice(0, 10);
+                const tokParam = finmindToken && finmindToken.trim() ? `&token=${encodeURIComponent(finmindToken.trim())}` : "";
+
+                const [fetched, priceRes] = await Promise.all([
+                    fetchDjBig5Html({
+                        mode: "detail",
+                        params: { code: cleanCode, rawQuery: queryToSend, bhid: effBhid, b: effB, start: startDate, end: endDate },
+                        pathQuery: `/z/zc/zco/zco0/zco0.djhtm?${queryToSend}`,
+                        cloudUrl
+                    }),
+                    fetchFinMindJson(
+                        `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=${encodeURIComponent(cleanCode)}&start_date=${priceStart}${tokParam}`,
+                        10000, false, 60 * 60 * 1000
+                    )
+                ]);
+
+                if (!fetched.html) {
+                    return { error: fetched.error || "無法取得單一分點歷史明細", gasNeedsUpgrade: fetched.gasNeedsUpgrade };
+                }
+
+                const priceMap = new Map();
+                const rawBars = Array.isArray(priceRes.data?.data)
+                    ? priceRes.data.data
+                        .filter(x => Number(x.close) > 0)
+                        .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+                    : [];
+                for (let i = 0; i < rawBars.length; i++) {
+                    const r = rawBars[i];
+                    const dayVolLots = Math.round(Number(r.Trading_Volume || 0) / 1000);
+                    let sum60 = 0, cnt60 = 0;
+                    for (let k = Math.max(0, i - 59); k <= i; k++) {
+                        sum60 += Math.round(Number(rawBars[k].Trading_Volume || 0) / 1000);
+                        cnt60++;
+                    }
+                    priceMap.set(String(r.date), {
+                        close: Number(r.close),
+                        volLots: dayVolLots,
+                        ma60Vol: cnt60 > 0 ? Math.round(sum60 / cnt60) : dayVolLots
+                    });
+                }
+
+                const doc = new DOMParser().parseFromString(fetched.html, "text/html");
+                const pageTitleMatch = String(doc.body?.textContent || "").match(/([^\s【】()（）]{2,14})\s*進出明細/);
+                if (pageTitleMatch && (!effName || effName.startsWith("分點 "))) {
+                    effName = pageTitleMatch[1].trim();
+                }
+
+                let mainTable = doc.querySelector("#oMainTable");
+                if (!mainTable) {
+                    const tables = Array.from(doc.querySelectorAll("table"));
+                    mainTable = tables.find(tb => tb.textContent.includes("買進") && tb.textContent.includes("賣出") && tb.textContent.includes("買賣超")) || null;
+                }
+
+                const dailyMap = new Map();
+                if (mainTable) {
+                    const rows = Array.from(mainTable.querySelectorAll("tr"));
+                    for (const tr of rows) {
+                        const tds = Array.from(tr.children).filter(el => el.tagName === "TD");
+                        if (tds.length < 5) continue;
+                        const isoDate = normalizeDjDateStr(tds[0].textContent);
+                        if (!isoDate) continue;
+                        const buyLots = parseNumClean(tds[1].textContent);
+                        const sellLots = parseNumClean(tds[2].textContent);
+                        const totalAct = parseNumClean(tds[3].textContent);
+                        const netRaw = parseNumClean(tds[4].textContent);
+                        if (!Number.isFinite(buyLots) || !Number.isFinite(sellLots)) continue;
+                        const bLots = Math.round(buyLots);
+                        const sLots = Math.round(sellLots);
+                        dailyMap.set(isoDate, {
+                            date: isoDate,
+                            buyLots: bLots,
+                            sellLots: sLots,
+                            totalLots: Number.isFinite(totalAct) ? Math.round(totalAct) : (bLots + sLots),
+                            netLots: bLots - sLots !== 0 ? (bLots - sLots) : (Number.isFinite(netRaw) ? Math.round(netRaw) : 0)
+                        });
+                    }
+                }
+
+                if (dailyMap.size === 0) {
+                    return {
+                        error: `該分點（${effName || brokerCodeInput}）於指定區間內對【${cleanCode}】無買賣進出申報紀錄，或分點代號不存在。`,
+                        gasNeedsUpgrade: fetched.gasNeedsUpgrade
+                    };
+                }
+
+                const sortedActiveDates = Array.from(dailyMap.keys()).sort();
+                const minD = startDate || sortedActiveDates[0];
+                const maxD = endDate || sortedActiveDates[sortedActiveDates.length - 1];
+
+                const timelineDates = new Set(sortedActiveDates);
+                for (const [dKey] of priceMap.entries()) {
+                    if (dKey >= minD && dKey <= maxD) timelineDates.add(dKey);
+                }
+                const ascDates = Array.from(timelineDates).sort();
+
+                let cumBuy = 0;
+                let cumSell = 0;
+                let cumNet = 0;
+                const seriesAsc = ascDates.map(d => {
+                    const act = dailyMap.get(d);
+                    const pInfo = priceMap.get(d);
+                    const buyLots = act ? act.buyLots : 0;
+                    const sellLots = act ? act.sellLots : 0;
+                    const netLots = act ? act.netLots : 0;
+                    cumBuy += buyLots;
+                    cumSell += sellLots;
+                    cumNet += netLots;
+
+                    const stockVol = pInfo?.volLots || 0;
+                    const ma60Vol = pInfo?.ma60Vol || null;
+                    const shareRatioPct = stockVol > 0 ? Number((((buyLots + sellLots) / (stockVol * 2)) * 100).toFixed(2)) : null;
+                    const isHeavy = (shareRatioPct !== null && shareRatioPct >= 1.2) || (ma60Vol && Math.abs(netLots) >= ma60Vol * 0.025 && Math.abs(netLots) >= 50) || (buyLots + sellLots >= 500);
+
+                    return {
+                        date: d,
+                        hasTrade: Boolean(act),
+                        buyLots,
+                        sellLots,
+                        totalLots: buyLots + sellLots,
+                        netLots,
+                        cumBuyLots: cumBuy,
+                        cumSellLots: cumSell,
+                        cumNetLots: cumNet,
+                        closePrice: pInfo?.close ?? null,
+                        stockVolLots: stockVol || null,
+                        ma60VolLots: ma60Vol,
+                        shareRatioPct,
+                        isHeavy
+                    };
+                });
+
+                const tableRowsDesc = [...seriesAsc].filter(r => r.hasTrade).reverse();
+                const buyDays = tableRowsDesc.filter(r => r.netLots > 0).length;
+                const sellDays = tableRowsDesc.filter(r => r.netLots < 0).length;
+                const matchedOffsetLots = Math.min(cumBuy, cumSell);
+
+                const result = {
+                    code: cleanCode,
+                    brokerName: effName || "指定券商分點",
+                    bhid: effBhid,
+                    bParam: effB,
+                    rawQuery: queryToSend,
+                    source: fetched.source,
+                    gasNeedsUpgrade: fetched.gasNeedsUpgrade,
+                    startDate: ascDates[0],
+                    endDate: ascDates[ascDates.length - 1],
+                    summary: {
+                        totalBuyLots: cumBuy,
+                        totalSellLots: cumSell,
+                        totalVolumeLots: cumBuy + cumSell,
+                        netLots: cumNet,
+                        matchedOffsetLots,
+                        activeDays: tableRowsDesc.length,
+                        buyDays,
+                        sellDays
+                    },
+                    chartSeries: seriesAsc,
+                    rowsDesc: tableRowsDesc
+                };
+                BROKER_MEM_CACHE.set(cacheKey, { ts: now, data: result });
+                return result;
+            };
+
             return {
                 safeNum, fmtNum, fmtSign, fmtInt, valColor, sleepMs,
                 roundTwTick, safeCopy, safeFetchJson, fetchFinMindJson, clearFinMindCache,
                 fetchStooqQuote, fetchYahooQuote, dateToQuarterLabel, computeIndicatorSeries,
-                registerStockNames, fetchFullMarketSnapshot
+                registerStockNames, fetchFullMarketSnapshot,
+                getExternalBrokerLinks, fetchStockBrokerTop, fetchSingleBrokerHistory
             };
         })();
 
@@ -2559,14 +3153,14 @@ function fetchRealMacroData_() {
             K_FINMIND, K_GEMINI, K_CAP, K_BLACKLIST, K_BUDGET, K_STRATEGY_PARAMS,
             DEFAULT_ACCOUNTS, DEFAULT_STRATEGY_PARAMS, INDUSTRY_SECTORS,
             DEFAULT_MACRO, DEFAULT_JOURNAL, STOCK_DIR, SCREENER_POOLS, RADAR_SECTOR_GROUPS, BROKER_RULES_TEXT,
-            INITIAL_STOCKS, APPS_SCRIPT_CODE
+            POPULAR_BROKER_BRANCHES, INITIAL_STOCKS, APPS_SCRIPT_CODE
         } = window.TW_CONSTANTS;
 
         const {
             safeNum, fmtNum, fmtSign, fmtInt, valColor, sleepMs,
             roundTwTick, safeCopy, safeFetchJson, fetchFinMindJson, clearFinMindCache,
             fetchYahooQuote, dateToQuarterLabel, computeIndicatorSeries,
-            fetchFullMarketSnapshot
+            fetchFullMarketSnapshot, getExternalBrokerLinks, fetchStockBrokerTop, fetchSingleBrokerHistory
         } = window.TW_UTILS;
 
         const {
@@ -2765,6 +3359,784 @@ function fetchRealMacroData_() {
             );
         }
 
+        // 單一券商分點歷史進出雙軸折線圖（左軸：留倉張數變化 / 累進買進 / 累進賣出；右軸：真實收盤價）
+        function BrokerPositionChart({ series }) {
+            const [hoverIdx, setHoverIdx] = useState(null);
+
+            if (!Array.isArray(series) || series.length === 0) {
+                return (
+                    <div className="h-52 flex items-center justify-center text-slate-500 text-xs bg-slate-950 rounded-xl border border-slate-800">
+                        尚無分點時間序列資料可繪製圖表
+                    </div>
+                );
+            }
+
+            const W = 860, H = 250, PAD_L = 58, PAD_R = 54, PAD_T = 20, PAD_B = 30;
+            const plotW = W - PAD_L - PAD_R;
+            const plotH = H - PAD_T - PAD_B;
+
+            const allLots = [
+                0,
+                ...series.map(p => p.cumNetLots),
+                ...series.map(p => p.cumBuyLots),
+                ...series.map(p => p.cumSellLots)
+            ];
+            let minLots = Math.min(...allLots);
+            let maxLots = Math.max(...allLots);
+            if (maxLots === minLots) { maxLots += 10; minLots -= 10; }
+            const lotSpan = maxLots - minLots;
+            minLots -= lotSpan * 0.06;
+            maxLots += lotSpan * 0.08;
+
+            const validPrices = series.map(p => p.closePrice).filter(v => v !== null && v > 0);
+            let minPrice = validPrices.length ? Math.min(...validPrices) : 10;
+            let maxPrice = validPrices.length ? Math.max(...validPrices) : 20;
+            if (maxPrice === minPrice) { maxPrice += 2; minPrice = Math.max(0, minPrice - 2); }
+            const pSpan = maxPrice - minPrice;
+            minPrice = Math.max(0, minPrice - pSpan * 0.08);
+            maxPrice += pSpan * 0.08;
+
+            const toX = (i) => series.length === 1 ? (PAD_L + plotW / 2) : (PAD_L + (i / (series.length - 1)) * plotW);
+            const toYLots = (v) => PAD_T + (1 - (v - minLots) / Math.max(1, maxLots - minLots)) * plotH;
+            const toYPrice = (v) => PAD_T + (1 - (v - minPrice) / Math.max(0.01, maxPrice - minPrice)) * plotH;
+
+            const ptsNet = series.map((p, i) => `${toX(i).toFixed(1)},${toYLots(p.cumNetLots).toFixed(1)}`).join(" ");
+            const ptsBuy = series.map((p, i) => `${toX(i).toFixed(1)},${toYLots(p.cumBuyLots).toFixed(1)}`).join(" ");
+            const ptsSell = series.map((p, i) => `${toX(i).toFixed(1)},${toYLots(p.cumSellLots).toFixed(1)}`).join(" ");
+
+            // 收盤價折線（僅串連有真實收盤價的點）
+            const pricePtsArr = series
+                .map((p, i) => (p.closePrice !== null && p.closePrice > 0) ? { i, x: toX(i), y: toYPrice(p.closePrice), v: p.closePrice } : null)
+                .filter(Boolean);
+            const ptsPrice = pricePtsArr.map(pt => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
+
+            // 左軸與右軸 5 等分刻度
+            const yTicks = [0, 0.25, 0.5, 0.75, 1].map(t => ({
+                y: PAD_T + (1 - t) * plotH,
+                lotVal: Math.round(minLots + t * (maxLots - minLots)),
+                priceVal: minPrice + t * (maxPrice - minPrice)
+            }));
+            const zeroY = toYLots(0);
+
+            // X 軸日期標籤（最多取 12 個刻度）
+            const stepX = Math.max(1, Math.ceil(series.length / 12));
+            const xTickIndices = [];
+            for (let i = 0; i < series.length; i += stepX) xTickIndices.push(i);
+            if (xTickIndices[xTickIndices.length - 1] !== series.length - 1) xTickIndices.push(series.length - 1);
+
+            const hovered = hoverIdx !== null && series[hoverIdx] ? series[hoverIdx] : null;
+
+            return (
+                <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-2 relative">
+                    <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] font-bold">
+                        <span className="flex items-center gap-1.5 text-sky-300">
+                            <span className="inline-block w-3 h-2.5 border-2 border-sky-400 bg-sky-400/20 rounded-sm" /> 收盤價 (元)
+                        </span>
+                        <span className="flex items-center gap-1.5 text-amber-300">
+                            <span className="inline-block w-3 h-2.5 border-2 border-amber-400 bg-amber-400/20 rounded-sm" /> 區間留倉變化 (張)
+                        </span>
+                        <span className="flex items-center gap-1.5 text-rose-300">
+                            <span className="inline-block w-3.5 border-t-2 border-dashed border-rose-400" /> 累進買進 (張)
+                        </span>
+                        <span className="flex items-center gap-1.5 text-emerald-300">
+                            <span className="inline-block w-3.5 border-t-2 border-dashed border-emerald-400" /> 累進賣出 (張)
+                        </span>
+                    </div>
+
+                    {hovered && (
+                        <div className="flex flex-wrap items-center justify-center gap-3 px-3 py-1 rounded-lg bg-slate-900 border border-amber-500/40 text-[11px] font-mono">
+                            <span className="text-amber-200 font-bold">{hovered.date}</span>
+                            {hovered.closePrice !== null && <span className="text-sky-300">收盤 {fmtNum(hovered.closePrice)}元</span>}
+                            <span className="text-rose-300">當日買 {hovered.buyLots.toLocaleString()}張</span>
+                            <span className="text-emerald-300">當日賣 {hovered.sellLots.toLocaleString()}張</span>
+                            <span className={valColor(hovered.netLots)}>買賣超 {fmtInt(hovered.netLots)}張</span>
+                            <span className="text-amber-300 font-bold">區間留倉 {fmtInt(hovered.cumNetLots)}張</span>
+                        </div>
+                    )}
+
+                    <svg
+                        viewBox={`0 0 ${W} ${H}`}
+                        className="w-full h-56 overflow-visible select-none"
+                        onMouseLeave={() => setHoverIdx(null)}
+                    >
+                        {/* 水平格線與左右雙軸刻度 */}
+                        {yTicks.map((tk, idx) => (
+                            <g key={idx}>
+                                <line x1={PAD_L} y1={tk.y} x2={W - PAD_R} y2={tk.y} stroke="#1e293b" strokeWidth="1" />
+                                <text x={PAD_L - 7} y={tk.y + 3} textAnchor="end" fontSize="9.5" fill="#94a3b8" fontFamily="monospace">
+                                    {tk.lotVal.toLocaleString()}張
+                                </text>
+                                {validPrices.length > 0 && (
+                                    <text x={W - PAD_R + 7} y={tk.y + 3} textAnchor="start" fontSize="9.5" fill="#38bdf8" fontFamily="monospace">
+                                        {tk.priceVal.toFixed(tk.priceVal >= 100 ? 0 : 1)}元
+                                    </text>
+                                )}
+                            </g>
+                        ))}
+
+                        {/* 0 張基準虛線 */}
+                        {zeroY >= PAD_T && zeroY <= PAD_T + plotH && (
+                            <line x1={PAD_L} y1={zeroY} x2={W - PAD_R} y2={zeroY} stroke="#475569" strokeDasharray="4 3" strokeWidth="1" />
+                        )}
+
+                        {/* 累進買進 / 累進賣出虛線 */}
+                        <polyline fill="none" stroke="#fb7185" strokeWidth="1.6" strokeDasharray="4 4" points={ptsBuy} />
+                        <polyline fill="none" stroke="#34d399" strokeWidth="1.6" strokeDasharray="4 4" points={ptsSell} />
+
+                        {/* 區間留倉淨張數變化 (黃色實線) */}
+                        <polyline fill="none" stroke="#facc15" strokeWidth="2.3" points={ptsNet} />
+
+                        {/* 個股真實收盤價 (藍色實線) */}
+                        {pricePtsArr.length >= 2 && (
+                            <polyline fill="none" stroke="#38bdf8" strokeWidth="2.3" points={ptsPrice} />
+                        )}
+
+                        {/* 資料圓點 (點數 <= 80 時繪製圓點還原參考圖質感) */}
+                        {series.length <= 85 && series.map((p, i) => (
+                            <circle key={`n_${i}`} cx={toX(i)} cy={toYLots(p.cumNetLots)} r={p.hasTrade ? 3 : 2} fill="#facc15" />
+                        ))}
+                        {series.length <= 85 && pricePtsArr.map((pt) => (
+                            <circle key={`p_${pt.i}`} cx={pt.x} cy={pt.y} r="3" fill="#38bdf8" />
+                        ))}
+
+                        {/* 懸停垂直準線與互動感應區 */}
+                        {hoverIdx !== null && series[hoverIdx] && (
+                            <line x1={toX(hoverIdx)} y1={PAD_T} x2={toX(hoverIdx)} y2={PAD_T + plotH} stroke="#fbbf24" strokeDasharray="2 2" strokeWidth="1.2" />
+                        )}
+                        {series.map((_, i) => {
+                            const xCenter = toX(i);
+                            const sliceW = Math.max(6, plotW / Math.max(1, series.length));
+                            return (
+                                <rect
+                                    key={`hit_${i}`}
+                                    x={xCenter - sliceW / 2}
+                                    y={PAD_T}
+                                    width={sliceW}
+                                    height={plotH}
+                                    fill="transparent"
+                                    className="cursor-crosshair"
+                                    onMouseEnter={() => setHoverIdx(i)}
+                                />
+                            );
+                        })}
+
+                        {/* X 軸日期刻度 */}
+                        {xTickIndices.map(idx => (
+                            <text key={`x_${idx}`} x={toX(idx)} y={H - 8} textAnchor="middle" fontSize="9.5" fill="#94a3b8" fontFamily="monospace">
+                                {String(series[idx].date || "").slice(5).replace("-", "/")}
+                            </text>
+                        ))}
+                    </svg>
+                </div>
+            );
+        }
+
+        // 🏦 個股前 15 大主力買賣超排行 ＆ 單一券商分點每日真實張數透視彈窗（100% 官方真實張數，絕無估算均價）
+        function BrokerBranchModal({ target, onClose, cloudUrl, finmindToken, onOpenGasModal, copyWithFeedback, copiedKey }) {
+            const code = String(target?.code || "").trim().toUpperCase();
+            const stockName = target?.name || STOCK_DIR[code] || code;
+
+            const [viewMode, setViewMode] = useState("TOP"); // TOP | DETAIL
+            const [topDays, setTopDays] = useState(5);
+            const [topData, setTopData] = useState(null);
+            const [isLoadingTop, setIsLoadingTop] = useState(false);
+
+            // 單一分點查詢狀態
+            const [activeBroker, setActiveBroker] = useState(null); // { name, bhid, bParam, rawQuery, brokerCodeInput }
+            const [customBrokerInput, setCustomBrokerInput] = useState("");
+            const [rangeMonths, setRangeMonths] = useState(3); // 1 | 3 | 6 | 0(自訂)
+            const [detailStart, setDetailStart] = useState(() => new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10));
+            const [detailEnd, setDetailEnd] = useState(() => new Date().toISOString().slice(0, 10));
+            const [detailData, setDetailData] = useState(null);
+            const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+
+            const extLinks = useMemo(() => getExternalBrokerLinks(code), [code]);
+
+            const loadTopBrokers = async (daysVal = topDays, force = false) => {
+                if (!code) return;
+                setIsLoadingTop(true);
+                const res = await fetchStockBrokerTop({
+                    code,
+                    days: daysVal,
+                    cloudUrl,
+                    forceRefresh: force
+                });
+                setTopData(res);
+                setIsLoadingTop(false);
+            };
+
+            const loadBrokerDetail = async (brkObj, sDate, eDate, force = false) => {
+                if (!code || !brkObj) return;
+                setIsLoadingDetail(true);
+                const res = await fetchSingleBrokerHistory({
+                    code,
+                    brokerName: brkObj.name || "",
+                    brokerCodeInput: brkObj.brokerCodeInput || "",
+                    bhid: brkObj.bhid || "",
+                    bParam: brkObj.bParam || "",
+                    rawQuery: brkObj.rawQuery || "",
+                    startDate: sDate,
+                    endDate: eDate,
+                    cloudUrl,
+                    finmindToken,
+                    forceRefresh: force
+                });
+                setDetailData(res);
+                setIsLoadingDetail(false);
+            };
+
+            useEffect(() => {
+                if (code) {
+                    setViewMode("TOP");
+                    setDetailData(null);
+                    setActiveBroker(null);
+                    loadTopBrokers(topDays, false);
+                }
+            }, [code]);
+
+            const handleSelectDayRange = (d) => {
+                setTopDays(d);
+                loadTopBrokers(d, false);
+            };
+
+            const handleOpenSingleBroker = (brk) => {
+                setActiveBroker(brk);
+                setViewMode("DETAIL");
+                loadBrokerDetail(brk, detailStart, detailEnd, false);
+            };
+
+            const handleSwitchDetailMonths = (m) => {
+                setRangeMonths(m);
+                const endIso = new Date().toISOString().slice(0, 10);
+                const startIso = new Date(Date.now() - m * 30 * 86400000).toISOString().slice(0, 10);
+                setDetailStart(startIso);
+                setDetailEnd(endIso);
+                if (activeBroker) {
+                    loadBrokerDetail(activeBroker, startIso, endIso, false);
+                }
+            };
+
+            const handleCopyBrokerPrompt = () => {
+                if (viewMode === "DETAIL" && detailData && !detailData.error) {
+                    const sm = detailData.summary;
+                    const recentLines = detailData.rowsDesc.slice(0, 25).map(r =>
+                        `${r.date}｜買進 ${r.buyLots}張｜賣出 ${r.sellLots}張｜買賣超 ${fmtInt(r.netLots)}張｜留倉累計 ${fmtInt(r.cumNetLots)}張｜收盤 ${r.closePrice ?? "-"}｜佔比 ${r.shareRatioPct !== null ? r.shareRatioPct + "%" : "-"}`
+                    ).join("\n");
+                    const promptTxt = `請幫我以台股主力籌碼分析師角度，解讀【${code} ${stockName}】在特定分點【${detailData.brokerName}】的真實進出軌跡（100% 官方申報整張數據）：\n` +
+                        `• 統計區間：${detailData.startDate} ~ ${detailData.endDate}（共 ${sm.activeDays} 個有進出交易日）\n` +
+                        `• 區間總買進：${sm.totalBuyLots.toLocaleString()} 張（買超 ${sm.buyDays} 天）\n` +
+                        `• 區間總賣出：${sm.totalSellLots.toLocaleString()} 張（賣超 ${sm.sellDays} 天）\n` +
+                        `• 區間雙向沖銷匹配：${sm.matchedOffsetLots.toLocaleString()} 張｜區間淨買賣超（留倉變化）：${fmtInt(sm.netLots, " 張")}\n\n` +
+                        `【近期每日真實進出明細】\n${recentLines}\n\n` +
+                        `請判斷該分點對此股的操作習性屬於「波段鎖碼吸籌」、「隔日沖/短線當沖」還是「逢高調節出貨」，並給出後續籌碼觀察重點。`;
+                    copyWithFeedback(promptTxt, "brk_prompt");
+                } else if (topData && !topData.error) {
+                    const bLines = (topData.topBuys || []).slice(0, 10).map(b => `${b.rank}.${b.name} 買超+${b.netLots}張(買${b.buyLots}/賣${b.sellLots}, 佔${b.ratioPct}%)`).join("、");
+                    const sLines = (topData.topSells || []).slice(0, 10).map(s => `${s.rank}.${s.name} 賣超${s.netLots}張(買${s.buyLots}/賣${s.sellLots}, 佔${s.ratioPct}%)`).join("、");
+                    const promptTxt = `請幫我分析【${code} ${stockName}】近 ${topDays} 日前 15 大主力買賣超分點結構（資料期間：${topData.reportDateText}）：\n` +
+                        `• 前15大買超合計：+${topData.sumBuyNet.toLocaleString()} 張｜前15大賣超合計：${topData.sumSellNet.toLocaleString()} 張｜主力淨差額：${fmtInt(topData.netDiffTop15, " 張")}\n` +
+                        `• 主要買方分點：${bLines}\n` +
+                        `• 主要賣方分點：${sLines}\n` +
+                        `請評估籌碼是由散戶流向特定外資/主力大戶（籌碼集中），還是遭隔日沖分點進駐或主力倒貨發散？`;
+                    copyWithFeedback(promptTxt, "brk_prompt");
+                }
+            };
+
+            const gasWarn = (viewMode === "TOP" ? topData?.gasNeedsUpgrade : detailData?.gasNeedsUpgrade);
+
+            return (
+                <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
+                    <div
+                        onClick={e => e.stopPropagation()}
+                        className="bg-slate-900 border-2 border-amber-500/50 rounded-2xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl text-xs"
+                    >
+                        {/* 頂部標題與免登入外部真實均價網站捷徑列 */}
+                        <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                {viewMode === "DETAIL" && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setViewMode("TOP")}
+                                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-bold"
+                                    >
+                                        ← 返回前15大排行
+                                    </button>
+                                )}
+                                <div>
+                                    <div className="text-sm sm:text-base font-black text-white flex flex-wrap items-center gap-2">
+                                        {viewMode === "DETAIL" ? (
+                                            <>
+                                                <span className="text-amber-300">{detailData?.brokerName || activeBroker?.name || "指定分點"}</span>
+                                                <span>券商分點個股進出</span>
+                                                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px]">100% 真實申報張數</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <span>🏦 【{code} {stockName}】前 15 大主力買賣超分點</span>
+                                                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px]">純真實官方張數・無估算值</span>
+                                            </>
+                                        )}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                                        標的：{code} {stockName}
+                                        {viewMode === "TOP" && topData?.reportDateText ? ` ｜ 資料區間：${topData.reportDateText}` : ""}
+                                        {(viewMode === "TOP" ? topData?.source : detailData?.source) ? ` ｜ 來源：${viewMode === "TOP" ? topData.source : detailData.source}` : ""}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* 右側：外部免登入真實均價捷徑 + 複製 Prompt + 關閉 */}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {extLinks.map(lk => (
+                                    <a
+                                        key={lk.id}
+                                        href={lk.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        onClick={() => { if (lk.copyCodeFirst) safeCopy(code); }}
+                                        title={lk.label}
+                                        className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-sky-950 border border-sky-500/40 text-sky-300 font-bold text-[11px] transition"
+                                    >
+                                        {lk.shortLabel}
+                                    </a>
+                                ))}
+                                <button
+                                    type="button"
+                                    onClick={handleCopyBrokerPrompt}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px]"
+                                >
+                                    {copiedKey === "brk_prompt" ? "✅ 已複製 Prompt" : "📋 複製 Prompt"}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={onClose}
+                                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-sm"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 若雲端 GAS 尚未更新至 v5.2 顯示貼心提示 */}
+                        {gasWarn && (
+                            <div className="px-4 py-2 bg-amber-950/40 border-b border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+                                <span>💡 偵測到您綁定的 Google Apps Script 尚未更新至 v5.2（目前已自動透過瀏覽器即時通道讀取真實數據）。更新後可享 Google 雲端極速直連！</span>
+                                <button
+                                    type="button"
+                                    onClick={() => { onClose(); onOpenGasModal(); }}
+                                    className="px-2.5 py-0.5 rounded bg-amber-500 text-slate-950 font-black"
+                                >
+                                    📜 檢視最新 v5.2 程式碼
+                                </button>
+                            </div>
+                        )}
+
+                        {/* 主體捲動內容區 */}
+                        <div className="p-4 overflow-y-auto space-y-3.5 flex-1">
+                            {viewMode === "TOP" ? (
+                                <>
+                                    {/* 控制列：區間切換 + 直接指定單一分點代號查詢 */}
+                                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-slate-400 font-bold mr-1">統計區間：</span>
+                                            {[
+                                                { d: 1, lb: "近 1 日" },
+                                                { d: 5, lb: "近 5 日" },
+                                                { d: 10, lb: "近 10 日" },
+                                                { d: 20, lb: "近 20 日(月)" },
+                                                { d: 60, lb: "近 60 日(季)" }
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.d}
+                                                    type="button"
+                                                    onClick={() => handleSelectDayRange(opt.d)}
+                                                    className={`px-2.5 py-1 rounded-lg font-bold transition ${topDays === opt.d ? "bg-amber-500 text-slate-950" : "bg-slate-900 text-slate-300 border border-slate-700 hover:border-amber-400/50"}`}
+                                                >
+                                                    {opt.lb}
+                                                </button>
+                                            ))}
+                                            <button
+                                                type="button"
+                                                onClick={() => loadTopBrokers(topDays, true)}
+                                                disabled={isLoadingTop}
+                                                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold"
+                                            >
+                                                {isLoadingTop ? "⏳ 載入中..." : "🔄 重抓"}
+                                            </button>
+                                        </div>
+
+                                        <form
+                                            onSubmit={e => {
+                                                e.preventDefault();
+                                                const trimmed = customBrokerInput.trim();
+                                                if (!trimmed) return;
+                                                handleOpenSingleBroker({ name: "", brokerCodeInput: trimmed });
+                                            }}
+                                            className="flex items-center gap-1.5"
+                                        >
+                                            <input
+                                                value={customBrokerInput}
+                                                onChange={e => setCustomBrokerInput(e.target.value)}
+                                                placeholder="輸入分點代號 (如 980h / 9268)"
+                                                className="bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-lg px-2.5 py-1 text-white font-mono w-48 focus:outline-none"
+                                            />
+                                            <button type="submit" className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold">
+                                                🔍 查單一分點歷史
+                                            </button>
+                                        </form>
+                                    </div>
+
+                                    {/* 熱門關鍵外資與主力分點一鍵快選膠囊 */}
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                        <span className="text-slate-400 font-bold">⚡ 熱門分點直達：</span>
+                                        {(POPULAR_BROKER_BRANCHES || []).slice(0, 10).map(b => (
+                                            <button
+                                                key={b.code}
+                                                type="button"
+                                                onClick={() => handleOpenSingleBroker({ name: b.name, bhid: b.bhid, brokerCodeInput: b.code })}
+                                                className="px-2 py-0.5 rounded-full bg-slate-950 hover:bg-amber-500/20 border border-slate-800 hover:border-amber-400/50 text-slate-300 hover:text-amber-200 transition"
+                                                title={b.tag}
+                                            >
+                                                {b.name}
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    {isLoadingTop ? (
+                                        <div className="py-16 text-center text-slate-400 font-bold">
+                                            ⏳ 正在抓取【{code} {stockName}】近 {topDays} 日前 15 大真實主力買賣超分點...
+                                        </div>
+                                    ) : topData?.error ? (
+                                        <div className="p-6 rounded-xl bg-rose-950/30 border border-rose-500/40 text-center space-y-2">
+                                            <div className="text-rose-300 font-bold text-sm">⚠️ {topData.error}</div>
+                                            <div className="text-slate-400">您可直接點擊右上方「↗ 玩股網均價」或「↗ 富邦主力表」免登入查看外部完整分點表。</div>
+                                        </div>
+                                    ) : topData ? (
+                                        <>
+                                            {/* 三張純真實張數統計摘要卡 */}
+                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                                <div className="p-3.5 rounded-xl bg-slate-950 border border-rose-500/35 space-y-1">
+                                                    <div className="flex justify-between text-slate-400">
+                                                        <span>🔴 前 15 大買超分點合計</span>
+                                                        <span className="font-mono text-rose-400 font-black text-sm">+{topData.sumBuyNet.toLocaleString()} 張</span>
+                                                    </div>
+                                                    <div className="flex justify-between text-[11px] font-mono text-slate-300">
+                                                        <span>買方佔成交比重合計：</span>
+                                                        <span className="text-rose-300 font-bold">{topData.sumBuyRatio}%</span>
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-400 truncate">
+                                                        頭號買家：<b className="text-white">{topData.topBuys[0]?.name || "-"}</b> ({topData.topBuys[0] ? `+${topData.topBuys[0].netLots.toLocaleString()}張` : "-"})
+                                                    </div>
+                                                </div>
+
+                                                <div className="p-3.5 rounded-xl bg-slate-950 border border-emerald-500/35 space-y-1">
+                                                    <div className="flex justify-between text-slate-400">
+                                                        <span>🟢 前 15 大賣超分點合計</span>
+                                                        <span className="font-mono text-emerald-400 font-black text-sm">{topData.sumSellNet.toLocaleString()} 張</span>
+                                                    </div>
+                                                    <div className="flex justify-between text-[11px] font-mono text-slate-300">
+                                                        <span>賣方佔成交比重合計：</span>
+                                                        <span className="text-emerald-300 font-bold">{topData.sumSellRatio}%</span>
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-400 truncate">
+                                                        頭號賣家：<b className="text-white">{topData.topSells[0]?.name || "-"}</b> ({topData.topSells[0] ? `${topData.topSells[0].netLots.toLocaleString()}張` : "-"})
+                                                    </div>
+                                                </div>
+
+                                                <div className="p-3.5 rounded-xl bg-slate-950 border border-amber-500/35 space-y-1.5">
+                                                    <div className="flex justify-between text-slate-400">
+                                                        <span>⚖️ 主力前 15 大淨買賣超差額</span>
+                                                        <span className={`font-mono font-black text-sm ${valColor(topData.netDiffTop15)}`}>{fmtInt(topData.netDiffTop15, " 張")}</span>
+                                                    </div>
+                                                    {(() => {
+                                                        const totAbs = Math.max(1, topData.sumBuyNet + Math.abs(topData.sumSellNet));
+                                                        const buyPctBar = Math.round((topData.sumBuyNet / totAbs) * 100);
+                                                        return (
+                                                            <div className="space-y-1">
+                                                                <div className="w-full h-2 rounded-full bg-emerald-500/40 overflow-hidden flex">
+                                                                    <div style={{ width: `${buyPctBar}%` }} className="bg-rose-500 h-full" />
+                                                                </div>
+                                                                <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                                                                    <span className="text-rose-300">買方力道 {buyPctBar}%</span>
+                                                                    <span className="text-amber-200">💡 點擊下方任一分點可展開歷史明細</span>
+                                                                    <span className="text-emerald-300">賣方 {100 - buyPctBar}%</span>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })()}
+                                                </div>
+                                            </div>
+
+                                            {/* 左右雙欄：前 15 大買超 vs 前 15 大賣超（純真實張數） */}
+                                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                                                <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
+                                                    <div className="px-3 py-2 bg-rose-950/30 border-b border-slate-800 font-black text-rose-300 flex justify-between">
+                                                        <span>🔥 買超前 15 大主力分點（點擊分點看歷史軌跡）</span>
+                                                        <span className="text-[10px] text-slate-400 font-normal">單位：整張</span>
+                                                    </div>
+                                                    <div className="overflow-x-auto">
+                                                        <table className="w-full text-left text-[11px] font-mono">
+                                                            <thead className="bg-slate-900 text-slate-400">
+                                                                <tr>
+                                                                    <th className="p-2">#</th>
+                                                                    <th className="p-2 font-sans">買超券商分點</th>
+                                                                    <th className="p-2 text-right">買進</th>
+                                                                    <th className="p-2 text-right">賣出</th>
+                                                                    <th className="p-2 text-right">買超淨額</th>
+                                                                    <th className="p-2 text-right">佔成交比重</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody className="divide-y divide-slate-800/70">
+                                                                {topData.topBuys.map(b => (
+                                                                    <tr
+                                                                        key={b.rank}
+                                                                        onClick={() => handleOpenSingleBroker(b)}
+                                                                        className="hover:bg-rose-950/25 cursor-pointer transition"
+                                                                        title={`點擊展開【${b.name}】對 ${code} 的每日進出與留倉曲線`}
+                                                                    >
+                                                                        <td className="p-2 text-slate-500">{b.rank}</td>
+                                                                        <td className="p-2 font-sans font-bold text-amber-200 hover:underline">{b.name} ↗</td>
+                                                                        <td className="p-2 text-right text-slate-200">{b.buyLots.toLocaleString()}</td>
+                                                                        <td className="p-2 text-right text-slate-400">{b.sellLots.toLocaleString()}</td>
+                                                                        <td className="p-2 text-right font-black text-rose-400">+{b.netLots.toLocaleString()}</td>
+                                                                        <td className="p-2 text-right text-amber-200">{b.ratioPct.toFixed(2)}%</td>
+                                                                    </tr>
+                                                                ))}
+                                                                {topData.topBuys.length === 0 && (
+                                                                    <tr><td colSpan="6" className="p-4 text-center text-slate-500 font-sans">無買超分點紀錄</td></tr>
+                                                                )}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                </div>
+
+                                                <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
+                                                    <div className="px-3 py-2 bg-emerald-950/30 border-b border-slate-800 font-black text-emerald-300 flex justify-between">
+                                                        <span>🧊 賣超前 15 大主力分點（點擊分點看歷史軌跡）</span>
+                                                        <span className="text-[10px] text-slate-400 font-normal">單位：整張</span>
+                                                    </div>
+                                                    <div className="overflow-x-auto">
+                                                        <table className="w-full text-left text-[11px] font-mono">
+                                                            <thead className="bg-slate-900 text-slate-400">
+                                                                <tr>
+                                                                    <th className="p-2">#</th>
+                                                                    <th className="p-2 font-sans">賣超券商分點</th>
+                                                                    <th className="p-2 text-right">買進</th>
+                                                                    <th className="p-2 text-right">賣出</th>
+                                                                    <th className="p-2 text-right">賣超淨額</th>
+                                                                    <th className="p-2 text-right">佔成交比重</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody className="divide-y divide-slate-800/70">
+                                                                {topData.topSells.map(s => (
+                                                                    <tr
+                                                                        key={s.rank}
+                                                                        onClick={() => handleOpenSingleBroker(s)}
+                                                                        className="hover:bg-emerald-950/25 cursor-pointer transition"
+                                                                        title={`點擊展開【${s.name}】對 ${code} 的每日進出與留倉曲線`}
+                                                                    >
+                                                                        <td className="p-2 text-slate-500">{s.rank}</td>
+                                                                        <td className="p-2 font-sans font-bold text-sky-200 hover:underline">{s.name} ↗</td>
+                                                                        <td className="p-2 text-right text-slate-400">{s.buyLots.toLocaleString()}</td>
+                                                                        <td className="p-2 text-right text-slate-200">{s.sellLots.toLocaleString()}</td>
+                                                                        <td className="p-2 text-right font-black text-emerald-400">{s.netLots.toLocaleString()}</td>
+                                                                        <td className="p-2 text-right text-slate-300">{s.ratioPct.toFixed(2)}%</td>
+                                                                    </tr>
+                                                                ))}
+                                                                {topData.topSells.length === 0 && (
+                                                                    <tr><td colSpan="6" className="p-4 text-center text-slate-500 font-sans">無賣超分點紀錄</td></tr>
+                                                                )}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : null}
+                                </>
+                            ) : (
+                                /* ==================== 單一券商分點歷史每日真實進出與留倉折線圖視圖 ==================== */
+                                <>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">
+                                        <div className="flex items-center gap-1.5">
+                                            {[
+                                                { m: 1, lb: "近1月" },
+                                                { m: 3, lb: "近3月" },
+                                                { m: 6, lb: "近6月" }
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.m}
+                                                    type="button"
+                                                    onClick={() => handleSwitchDetailMonths(opt.m)}
+                                                    className={`px-3 py-1 rounded-lg font-bold transition ${rangeMonths === opt.m ? "bg-amber-500 text-slate-950" : "bg-slate-900 text-slate-300 border border-slate-700 hover:border-amber-400/50"}`}
+                                                >
+                                                    {opt.lb}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <input
+                                                type="date"
+                                                value={detailStart}
+                                                onChange={e => { setRangeMonths(0); setDetailStart(e.target.value); }}
+                                                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"
+                                            />
+                                            <span className="text-slate-400">~</span>
+                                            <input
+                                                type="date"
+                                                value={detailEnd}
+                                                onChange={e => { setRangeMonths(0); setDetailEnd(e.target.value); }}
+                                                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => loadBrokerDetail(activeBroker, detailStart, detailEnd, true)}
+                                                disabled={isLoadingDetail}
+                                                className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black"
+                                            >
+                                                {isLoadingDetail ? "⏳ 查詢中..." : "查詢"}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {isLoadingDetail ? (
+                                        <div className="py-16 text-center text-slate-400 font-bold">
+                                            ⏳ 正在抓取【{activeBroker?.name || activeBroker?.brokerCodeInput}】對【{code} {stockName}】的歷史每日真實進出張數與收盤價序列...
+                                        </div>
+                                    ) : detailData?.error ? (
+                                        <div className="p-6 rounded-xl bg-rose-950/30 border border-rose-500/40 text-center space-y-2">
+                                            <div className="text-rose-300 font-bold text-sm">⚠️ {detailData.error}</div>
+                                            <div className="text-slate-400">可點擊左上角「← 返回前15大排行」直接從排行榜點選有進出的主力分點。</div>
+                                        </div>
+                                    ) : detailData ? (
+                                        <>
+                                            {/* 三宮格 100% 純真實張數統計卡（絕不含估算均價或估算損益） */}
+                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                                                    <div className="flex justify-between items-center border-b border-slate-800 pb-1.5">
+                                                        <span className="text-slate-300 font-bold">🔄 區間雙向沖銷匹配</span>
+                                                        <span className="font-mono font-black text-sm text-white">{detailData.summary.matchedOffsetLots.toLocaleString()} 張</span>
+                                                    </div>
+                                                    <div className="flex justify-between font-mono text-[11px]">
+                                                        <span className="text-slate-400">區間真實買進總計：</span>
+                                                        <span className="text-rose-300 font-bold">{detailData.summary.totalBuyLots.toLocaleString()} 張</span>
+                                                    </div>
+                                                    <div className="flex justify-between font-mono text-[11px]">
+                                                        <span className="text-slate-400">區間真實賣出總計：</span>
+                                                        <span className="text-emerald-300 font-bold">{detailData.summary.totalSellLots.toLocaleString()} 張</span>
+                                                    </div>
+                                                    <div className="flex justify-between font-mono text-[11px]">
+                                                        <span className="text-slate-400">買超天數 / 賣超天數：</span>
+                                                        <span className="text-amber-300 font-bold">{detailData.summary.buyDays} 天 / {detailData.summary.sellDays} 天</span>
+                                                    </div>
+                                                </div>
+
+                                                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                                                    <div className="flex justify-between items-center border-b border-slate-800 pb-1.5">
+                                                        <span className="text-slate-300 font-bold">
+                                                            📦 {detailData.summary.netLots >= 0 ? "區間籌碼鎖碼 (淨買超)" : "區間籌碼調節 (淨賣超)"}
+                                                        </span>
+                                                        <span className={`font-mono font-black text-sm ${valColor(detailData.summary.netLots)}`}>
+                                                            {fmtInt(detailData.summary.netLots, " 張")}
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex justify-between font-mono text-[11px]">
+                                                        <span className="text-slate-400">最新真實收盤價：</span>
+                                                        <span className="text-sky-300 font-bold">
+                                                            {detailData.rowsDesc[0]?.closePrice ? `${fmtNum(detailData.rowsDesc[0].closePrice)} 元` : "-"}
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex justify-between font-mono text-[11px]">
+                                                        <span className="text-slate-400">最大單日淨買超：</span>
+                                                        <span className="text-rose-400 font-bold">
+                                                            +{Math.max(0, ...detailData.rowsDesc.map(r => r.netLots)).toLocaleString()} 張
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex justify-between font-mono text-[11px]">
+                                                        <span className="text-slate-400">最大單日淨賣超：</span>
+                                                        <span className="text-emerald-400 font-bold">
+                                                            {Math.min(0, ...detailData.rowsDesc.map(r => r.netLots)).toLocaleString()} 張
+                                                        </span>
+                                                    </div>
+                                                </div>
+
+                                                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                                                    <div className="flex justify-between items-center border-b border-slate-800 pb-1.5">
+                                                        <span className="text-slate-300 font-bold">📊 合併整體真實規模</span>
+                                                        <span className="font-mono font-black text-sm text-amber-200">總進出 {detailData.summary.totalVolumeLots.toLocaleString()} 張</span>
+                                                    </div>
+                                                    <div className="flex justify-between font-mono text-[11px]">
+                                                        <span className="text-slate-400">有申報進出交易日：</span>
+                                                        <span className="text-white font-bold">{detailData.summary.activeDays} 個交易日</span>
+                                                    </div>
+                                                    <div className="flex justify-between font-mono text-[11px]">
+                                                        <span className="text-slate-400">當沖/換手互抵比例：</span>
+                                                        <span className="text-amber-300 font-bold">
+                                                            {detailData.summary.totalVolumeLots > 0
+                                                                ? `${Math.round(((detailData.summary.matchedOffsetLots * 2) / detailData.summary.totalVolumeLots) * 100)}%`
+                                                                : "0%"}
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex justify-between text-[11px]">
+                                                        <span className="text-slate-400">數據核實：</span>
+                                                        <span className="text-emerald-300 font-bold">僅列官方真實張數（無估算均價）</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* 雙軸折線圖：收盤價 + 留倉變化 + 累進買進 + 累進賣出 */}
+                                            <BrokerPositionChart series={detailData.chartSeries} />
+
+                                            {/* 每日真實進出張數明細表 */}
+                                            <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
+                                                <div className="overflow-x-auto max-h-72">
+                                                    <table className="w-full text-center text-[11px] font-mono">
+                                                        <thead className="bg-slate-900 text-slate-300 sticky top-0 z-10 border-b border-slate-800">
+                                                            <tr>
+                                                                <th className="p-2.5">日期</th>
+                                                                <th className="p-2.5">買進張數</th>
+                                                                <th className="p-2.5">賣出張數</th>
+                                                                <th className="p-2.5">當日總量</th>
+                                                                <th className="p-2.5">買賣超</th>
+                                                                <th className="p-2.5">區間留倉變化</th>
+                                                                <th className="p-2.5">收盤價</th>
+                                                                <th className="p-2.5">60日均量</th>
+                                                                <th className="p-2.5">成交佔比</th>
+                                                                <th className="p-2.5 font-sans">大量交易提示</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-slate-800/70">
+                                                            {detailData.rowsDesc.map((r, idx) => (
+                                                                <tr key={r.date} className={idx === 0 ? "bg-amber-950/15 font-bold" : "hover:bg-slate-900/70"}>
+                                                                    <td className="p-2 text-white font-bold">{r.date.replace(/-/g, "/")}</td>
+                                                                    <td className="p-2 text-slate-100">{r.buyLots.toLocaleString()}</td>
+                                                                    <td className="p-2 text-slate-100">{r.sellLots.toLocaleString()}</td>
+                                                                    <td className="p-2 text-slate-400">{r.totalLots.toLocaleString()}</td>
+                                                                    <td className={`p-2 font-black ${valColor(r.netLots)}`}>{fmtInt(r.netLots)}</td>
+                                                                    <td className={`p-2 ${valColor(r.cumNetLots)}`}>{fmtInt(r.cumNetLots)}</td>
+                                                                    <td className="p-2 text-sky-200">{r.closePrice !== null ? fmtNum(r.closePrice) : "-"}</td>
+                                                                    <td className="p-2 text-slate-300">{r.ma60VolLots !== null ? r.ma60VolLots.toLocaleString() : "-"}</td>
+                                                                    <td className="p-2 text-slate-200">{r.shareRatioPct !== null ? `${r.shareRatioPct.toFixed(2)}%` : "-"}</td>
+                                                                    <td className="p-2 font-sans">
+                                                                        {r.isHeavy ? <span className="text-amber-300 font-bold">🔥 大量</span> : ""}
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : null}
+                                </>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
         function App() {
             const [accounts, setAccounts] = useState(() => { try { const r = JSON.parse(localStorage.getItem(K_ACCS)); return Array.isArray(r) && r.length ? r : DEFAULT_ACCOUNTS; } catch { return DEFAULT_ACCOUNTS; } });
             const [stocks, setStocks] = useState(() => { try { const r = JSON.parse(localStorage.getItem(K_STOCKS)); return Array.isArray(r) && r.length ? r.map(normalizeStock) : INITIAL_STOCKS; } catch { return INITIAL_STOCKS; } });
@@ -2799,6 +4171,13 @@ function fetchRealMacroData_() {
             const [addForm, setAddForm] = useState({ accountId: "acc_main", code: "", name: "", lots: 1, avgCost: "", stopLossPct: 6, stopMaType: "none" });
             const [editingStockId, setEditingStockId] = useState(null);
             const [isGasModalOpen, setIsGasModalOpen] = useState(false);
+            const [brokerModalTarget, setBrokerModalTarget] = useState(null); // { code, name }
+            const openBrokerModal = (rawCodeOrName, name = "") => {
+                const raw = String(rawCodeOrName || "").trim().toUpperCase();
+                if (!raw) return;
+                const resolvedCode = Object.entries(STOCK_DIR).find(([k, v]) => k === raw || v.includes(raw))?.[0] || raw;
+                setBrokerModalTarget({ code: resolvedCode, name: name || STOCK_DIR[resolvedCode] || resolvedCode });
+            };
             const [lookupCode, setLookupCode] = useState("");
             const [lookupStock, setLookupStock] = useState(null);
             const [inspectLookup, setInspectLookup] = useState(false);
@@ -4362,6 +5741,14 @@ function fetchRealMacroData_() {
                                     <button type="submit" disabled={isLookingUp} className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs">
                                         {isLookingUp ? "⏳ 掃描中" : "🔎 掃描訊號"}
                                     </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => openBrokerModal(lookupCode || selectedStock?.code || "2330")}
+                                        className="px-2.5 py-1.5 bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold rounded-lg text-xs"
+                                        title="查詢輸入股號（或當前選中個股）之前 15 大主力分點與單一分點歷史明細"
+                                    >
+                                        🏦 查分點
+                                    </button>
                                 </form>
                                 <button onClick={handleSyncAll} disabled={isSyncingAll} className="px-3 py-1.5 bg-blue-600/30 hover:bg-blue-600/50 border border-blue-500/50 text-blue-200 rounded-lg text-xs font-bold">
                                     {isSyncingAll ? "⏳ 同步中..." : "🔄 全部同步"}
@@ -4879,7 +6266,24 @@ function fetchRealMacroData_() {
                                                     </div>
                                                 </div>
 
-                                                <div className="flex items-center gap-1.5">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openBrokerModal(r.code, r.name)}
+                                                        className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 text-[11px] font-bold transition"
+                                                        title="檢視前 15 大真實主力買賣超分點與單一分點歷史進出"
+                                                    >
+                                                        🏦 主力分點
+                                                    </button>
+                                                    <a
+                                                        href={`https://www.wantgoo.com/stock/${encodeURIComponent(r.code)}/major-investors/branch-buysell`}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="px-2 py-1 rounded-lg bg-sky-950/75 hover:bg-sky-800/50 border border-sky-500/45 text-sky-200 text-[11px] font-bold transition"
+                                                        title="免登入開啟外部網站查看真實分點買賣均價"
+                                                    >
+                                                        ↗ 查均價
+                                                    </a>
                                                     <button
                                                         type="button"
                                                         onClick={() => jumpToSingleStockBacktest(r.code)}
@@ -5712,6 +7116,23 @@ function fetchRealMacroData_() {
                                                 </span>
                                                 <button
                                                     type="button"
+                                                    onClick={() => openBrokerModal(r.code, r.name)}
+                                                    className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 text-[11px] font-bold transition"
+                                                    title="檢視前 15 大真實主力買賣超分點與單一分點歷史進出"
+                                                >
+                                                    🏦 主力分點
+                                                </button>
+                                                <a
+                                                    href={`https://www.wantgoo.com/stock/${encodeURIComponent(r.code)}/major-investors/branch-buysell`}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="px-2 py-1 rounded-lg bg-sky-950/75 hover:bg-sky-800/50 border border-sky-500/45 text-sky-200 text-[11px] font-bold transition"
+                                                    title="免登入開啟外部網站查看真實分點買賣均價"
+                                                >
+                                                    ↗ 查均價
+                                                </a>
+                                                <button
+                                                    type="button"
                                                     onClick={() => jumpToSingleStockBacktest(r.code)}
                                                     className="px-2 py-1 rounded-lg bg-purple-950/70 hover:bg-purple-600/40 border border-purple-500/40 text-purple-200 text-[11px] font-bold transition"
                                                     title="執行此股近 2 年完整大數據回測"
@@ -5966,6 +7387,8 @@ function fetchRealMacroData_() {
                                                     </td>
                                                     <td className="p-3 text-center" onClick={e => e.stopPropagation()}>
                                                         <div className="flex justify-center gap-1">
+                                                            <button onClick={() => openBrokerModal(s.code, s.name)} className="px-2 py-1 bg-amber-950 border border-amber-500/45 text-amber-200 rounded" title="主力買賣分點真實張數">🏦</button>
+                                                            <a href={`https://www.wantgoo.com/stock/${encodeURIComponent(s.code)}/major-investors/branch-buysell`} target="_blank" rel="noreferrer" className="px-2 py-1 bg-sky-950 border border-sky-500/40 text-sky-300 rounded" title="外部免登入查真實分點均價">↗</a>
                                                             <button onClick={() => jumpToSingleStockBacktest(s.code)} className="px-2 py-1 bg-purple-950 border border-purple-500/40 text-purple-300 rounded" title="回測此股勝率">📈</button>
                                                             <button onClick={e => handleSyncOne(s, e)} className="px-2 py-1 bg-blue-950 border border-blue-500/40 text-blue-300 rounded" title="刷新數據">{fetchingIds[s.id] ? "⏳" : "🔄"}</button>
                                                             <button onClick={() => setEditingStockId(s.id)} className="px-2 py-1 bg-amber-600/20 border border-amber-500/40 text-amber-200 rounded" title="編輯">✏️</button>
@@ -6043,6 +7466,18 @@ function fetchRealMacroData_() {
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2">
+                                    <button onClick={() => openBrokerModal(selectedStock.code, selectedStock.name)} className="px-3 py-1 bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/60 text-amber-200 rounded-lg font-bold">
+                                        🏦 前15大主力分點
+                                    </button>
+                                    <a
+                                        href={`https://www.wantgoo.com/stock/${encodeURIComponent(selectedStock.code)}/major-investors/branch-buysell`}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="px-2.5 py-1 bg-sky-600/25 hover:bg-sky-600/45 border border-sky-400/50 text-sky-200 rounded-lg font-bold"
+                                        title="開啟外部免登入網站查看真實分點買賣均價"
+                                    >
+                                        ↗ 查真實分點均價
+                                    </a>
                                     <button onClick={() => jumpToSingleStockBacktest(selectedStock.code)} className="px-3 py-1 bg-purple-600/35 hover:bg-purple-600/55 border border-purple-400/50 text-purple-200 rounded-lg font-bold">
                                         📈 回測此股 2 年勝率
                                     </button>
@@ -6243,6 +7678,13 @@ function fetchRealMacroData_() {
                                         {[["all", "全部展開"], ["conc", "① 集中度"], ["inst", "② 20日法人"], ["margin", "③ 20日資券借券"]].map(([k, lb]) => (
                                             <button key={k} onClick={() => setChipSubTab(k)} className={`px-2.5 py-1 rounded-lg font-bold ${chipSubTab === k ? "bg-emerald-500 text-slate-950" : "bg-slate-950 text-slate-300 border border-slate-800"}`}>{lb}</button>
                                         ))}
+                                        <button
+                                            type="button"
+                                            onClick={() => openBrokerModal(selectedStock.code, selectedStock.name)}
+                                            className="px-2.5 py-1 rounded-lg font-bold bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50"
+                                        >
+                                            ④ 前15大主力分點 ↗
+                                        </button>
                                     </div>
                                 </div>
 
@@ -6653,11 +8095,23 @@ function fetchRealMacroData_() {
                         </div>
                     )}
 
+                    {brokerModalTarget && (
+                        <BrokerBranchModal
+                            target={brokerModalTarget}
+                            onClose={() => setBrokerModalTarget(null)}
+                            cloudUrl={cloudUrl}
+                            finmindToken={finmindToken}
+                            onOpenGasModal={() => setIsGasModalOpen(true)}
+                            copyWithFeedback={copyWithFeedback}
+                            copiedKey={copiedKey}
+                        />
+                    )}
+
                     {isGasModalOpen && (
                         <div className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4" onClick={() => setIsGasModalOpen(false)}>
                             <div onClick={e => e.stopPropagation()} className="bg-slate-900 border-2 border-sky-500/60 rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
                                 <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex justify-between items-center">
-                                    <span className="font-black text-sky-300 text-sm">📜 Google Apps Script 後端程式碼（v5.0 支援策略參數同步）</span>
+                                    <span className="font-black text-sky-300 text-sm">📜 Google Apps Script 後端程式碼（v5.2 支援真實主力分點排行與單一分點歷史明細）</span>
                                     <div className="flex gap-2">
                                         <button onClick={() => copyWithFeedback(APPS_SCRIPT_CODE, "gas")} className="px-3 py-1 bg-amber-500 text-slate-950 font-black rounded-lg text-xs">{copiedKey === "gas" ? "✅ 已複製！" : "📋 複製程式碼"}</button>
                                         <button onClick={() => setIsGasModalOpen(false)} className="px-2.5 py-1 bg-slate-800 text-slate-300 rounded-lg text-xs">✕</button>
