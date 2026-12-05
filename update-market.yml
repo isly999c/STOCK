@@ -1,0 +1,41 @@
+name: 自動更新台股全市場盤後總表 (TWSE + TPEx + 法人)
+
+on:
+  schedule:
+    # 台灣時間週一至週五 15:25（收盤價量出爐）
+    - cron: "25 7 * * 1-5"
+    # 台灣時間週一至週五 17:15（證交所與櫃買三大法人買賣超完整出爐）
+    - cron: "15 9 * * 1-5"
+    # 台灣時間週一至週五 21:30（晚間保底更新）
+    - cron: "30 13 * * 1-5"
+  workflow_dispatch: # 支援在 GitHub Actions 頁面隨時手動點擊執行
+
+permissions:
+  contents: write
+
+jobs:
+  update-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 檢出倉庫程式碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node.js 20 環境
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 抓取證交所與櫃買 1,800+ 檔盤後總表與三大法人籌碼
+        run: node scripts/update-market-snapshot.mjs
+
+      - name: 提交並推送最新 market_snapshot.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add market_snapshot.json
+          if git diff --staged --quiet; then
+            echo "盤後快照無變動，略過提交。"
+          else
+            git commit -m "chore(data): 自動更新台股全市場盤後快照 $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          fi
