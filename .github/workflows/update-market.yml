@@ -28,14 +28,19 @@ jobs:
       - name: 抓取證交所與櫃買 1,800+ 檔盤後總表與三大法人籌碼
         run: node scripts/update-market-snapshot.mjs
 
-      - name: 提交並推送最新 market_snapshot.json
+      - name: 抓取熱門主流與產業龍頭股前 15 大真實主力分點快照
+        run: node scripts/update-broker-snapshot.mjs
+        continue-on-error: true
+
+      - name: 提交並推送最新 market_snapshot.json 與 broker_snapshot.json
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add market_snapshot.json
+          if [ -f broker_snapshot.json ]; then git add broker_snapshot.json; fi
           if git diff --staged --quiet; then
             echo "盤後快照無變動，略過提交。"
           else
-            git commit -m "chore(data): 自動更新台股全市場盤後快照 $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git commit -m "chore(data): 自動更新台股全市場與主力分點盤後快照 $(date -u +'%Y-%m-%d %H:%M UTC')"
             git push
           fi
