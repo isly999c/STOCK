@@ -210,8 +210,8 @@ async function main() {
         await Promise.all(batch.map(async (code, idx) => {
             const seed = i + idx;
             const [html1d, html5d] = await Promise.all([
-                fetchBig5Html(`/z/zc/zco/zco.djhtm?a=${code}`, seed),
-                fetchBig5Html(`/z/zc/zco/zco.djhtm?a=${code}&c=1&d=5`, seed + 1)
+                fetchBig5Html(`/z/zc/zco/zco.djhtm?a=${code}&b=1`, seed),
+                fetchBig5Html(`/z/zc/zco/zco.djhtm?a=${code}&b=2`, seed + 1)
             ]);
             const d1 = parseZcoHtmlCompact(html1d);
             const d5 = parseZcoHtmlCompact(html5d);
