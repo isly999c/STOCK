@@ -98,6 +98,7 @@
                 requireTaiexAboveMa20: true,// 大盤 TAIEX > 20MA 系統性保護濾網
                 requireAboveMa60: true,     // 股價需站上 60MA 季線（長保護短，過濾空頭假反彈）
                 requireMa20DeductSafe: true,// 今日收盤 > 20日前扣抵價（確保月線未來持續翻揚）
+                macdMode: "NONE",           // NONE: 不限, HIST_UP: OSC柱狀體翻揚, ABOVE_ZERO: DIF站上0軸, ZERO_AND_UP: 0軸上+柱狀體翻揚
                 rsiMin: 45,                 // RSI(14) 下限（避免弱勢陰跌）
                 rsiMax: 72,                 // RSI(14) 上限（避免短線過熱追高）
                 maxUpperShadowRatio: 0.42,  // 排除上影線 > 42% 的避雷針K棒
@@ -219,6 +220,62 @@
                     ]
                 }
             };
+
+            // 全市場雷達專屬：台股實戰細分題材池 ＋ 官方產業別雙層對照定義
+            const RADAR_SECTOR_GROUPS = [
+                { key: "ALL", label: "🌐 不限類股（全市場 1,800+ 檔）", shortLabel: "全市場", isTheme: false, codes: [], industries: [] },
+                {
+                    key: "THEME_CPO", label: "📡 光通訊 / CPO 矽光子", shortLabel: "📡光通訊CPO", isTheme: true,
+                    codes: ["3081", "6442", "3363", "4979", "3163", "4977", "4908", "3450", "3234", "6530", "6451", "2455", "3105", "8086", "2345", "3380", "3491", "4971", "6426", "3062", "5388", "6285", "3596"],
+                    industries: []
+                },
+                {
+                    key: "THEME_SEMI_EQUIP", label: "🛠️ 半導體設備 / CoWoS / 特化", shortLabel: "🛠️半導體設備", isTheme: true,
+                    codes: ["3131", "3583", "6187", "5443", "6640", "2467", "3680", "6196", "2404", "6139", "5536", "3413", "8027", "3563", "3167", "1560", "8028", "4749", "4772", "6510", "6223", "6515", "6683", "6667", "3580", "6788", "6438", "3665"],
+                    industries: []
+                },
+                {
+                    key: "IND_SEMI", label: "💎 半導體 / IC設計 / 晶圓封測", shortLabel: "💎半導體IC", isTheme: false,
+                    codes: ["2330", "2454", "3711", "2449", "3661", "3443", "3034", "2379", "3035", "6415", "6719", "6138", "8081", "4961", "6531", "8299", "2408", "2344", "2337"],
+                    industries: ["半導體業", "半導體"]
+                },
+                {
+                    key: "THEME_AI_ODM", label: "🖥️ AI 伺服器 / 液冷散熱 / 機殼", shortLabel: "🖥️AI伺服器散熱", isTheme: true,
+                    codes: ["2317", "2382", "3231", "6669", "2376", "2357", "2356", "3706", "2301", "3017", "3324", "3653", "8996", "2421", "3483", "2059", "8210", "3013", "6117", "3693", "6230", "4938", "2324"],
+                    industries: []
+                },
+                {
+                    key: "THEME_PCB_CCL", label: "🧱 PCB / CCL 銅箔基板 / 載板", shortLabel: "🧱PCB與CCL", isTheme: true,
+                    codes: ["2383", "6274", "6213", "2368", "2313", "3044", "3037", "8046", "3189", "5439", "8155", "3715", "8021", "1815", "1802", "4958", "6153", "5469", "6269", "2367"],
+                    industries: []
+                },
+                {
+                    key: "THEME_POWER_BBU", label: "⚡ 重電能源 / BBU 電池備援", shortLabel: "⚡重電BBU", isTheme: true,
+                    codes: ["2308", "1519", "1513", "1503", "1514", "1609", "1605", "1504", "6781", "3211", "4931", "3323", "6558", "5309", "6282", "6806", "9958", "1516", "1618"],
+                    industries: ["綠能環保", "電器電纜"]
+                },
+                {
+                    key: "THEME_ROBOT", label: "🤖 機器人 / 光學鏡頭 / 精密傳動", shortLabel: "🤖機器人光學", isTheme: true,
+                    codes: ["2359", "6188", "2464", "1536", "2049", "1597", "4540", "4576", "4583", "3019", "2374", "2365", "5474", "6414", "2395", "3008", "3406", "3362", "6209", "4562"],
+                    industries: []
+                },
+                {
+                    key: "THEME_MEMORY", label: "💾 記憶體 / 控制IC / 模組", shortLabel: "💾記憶體", isTheme: true,
+                    codes: ["2408", "2344", "2337", "8299", "3260", "8271", "4967", "2451", "3006", "6531", "2458"],
+                    industries: []
+                },
+                { key: "IND_NET", label: "📶 通信網路業（官方全類股）", shortLabel: "通信網路", isTheme: false, codes: [], industries: ["通信網路業", "通信網路"] },
+                { key: "IND_COMP", label: "🔌 電子零組件業（官方全類股）", shortLabel: "電子零組件", isTheme: false, codes: [], industries: ["電子零組件業", "電子零組件"] },
+                { key: "IND_PC", label: "💻 電腦及週邊設備業（官方全類股）", shortLabel: "電腦週邊", isTheme: false, codes: [], industries: ["電腦及週邊設備業", "電腦及週邊"] },
+                { key: "IND_MECH", label: "⚙️ 電機機械業（官方全類股）", shortLabel: "電機機械", isTheme: false, codes: [], industries: ["電機機械"] },
+                { key: "IND_OPT", label: "📷 光電業（官方全類股）", shortLabel: "光電業", isTheme: false, codes: [], industries: ["光電業"] },
+                { key: "IND_BIO", label: "🧬 生技醫療業（官方全類股）", shortLabel: "生技醫療", isTheme: false, codes: [], industries: ["生技醫療業", "生技醫療"] },
+                {
+                    key: "IND_SHIP_DEF", label: "🚢 航運航空 / 軍工 / 金融", shortLabel: "航運軍工金融", isTheme: false,
+                    codes: ["2634", "2645", "8033", "4916", "2603", "2609", "2615", "2618", "2610"],
+                    industries: ["航運業", "金融保險業", "金融保險"]
+                }
+            ];
 
             const BROKER_RULES_TEXT = `【v5.0 大數據高勝率選股條件 A：多頭量縮回踩買點】
 1. 大盤濾網：加權指數(TAIEX) > 20MA（系統性多頭保護）
@@ -413,7 +470,7 @@ function fetchRealMacroData_() {
                 K_STOCKS, K_ACCS, K_MACRO, K_JOURNAL, K_CLOUD, K_CLOUD_LEGACY,
                 K_FINMIND, K_GEMINI, K_CAP, K_BLACKLIST, K_BUDGET, K_STRATEGY_PARAMS, K_BT_HISTORY,
                 DEFAULT_ACCOUNTS, DEFAULT_STRATEGY_PARAMS, INDUSTRY_SECTORS, LEADER_CODE_SET,
-                DEFAULT_MACRO, DEFAULT_JOURNAL, STOCK_DIR, SCREENER_POOLS, BROKER_RULES_TEXT,
+                DEFAULT_MACRO, DEFAULT_JOURNAL, STOCK_DIR, SCREENER_POOLS, RADAR_SECTOR_GROUPS, BROKER_RULES_TEXT,
                 INITIAL_STOCKS, APPS_SCRIPT_CODE
             };
         })();
@@ -665,17 +722,36 @@ function fetchRealMacroData_() {
                 const n = bars.length;
                 if (n === 0) return [];
 
-                // 計算移動平均與量能均線
+                // 計算移動平均、量能均線與 MACD(12, 26, 9)
                 let sum5 = 0, sum10 = 0, sum20 = 0, sum60 = 0;
                 let vSum5 = 0, vSum20 = 0;
                 let avgGain = 0, avgLoss = 0;
                 let atr = 0;
+                let ema12 = 0, ema26 = 0, macdDea = 0;
+                let prevMacdDif = 0, prevMacdDea = 0, prevMacdHist = 0, prev2MacdHist = 0;
+                const k12 = 2 / 13, k26 = 2 / 27, k9 = 2 / 10;
 
                 return bars.map((b, i) => {
                     sum5 += b.close; if (i >= 5) sum5 -= bars[i - 5].close;
                     sum10 += b.close; if (i >= 10) sum10 -= bars[i - 10].close;
                     sum20 += b.close; if (i >= 20) sum20 -= bars[i - 20].close;
                     sum60 += b.close; if (i >= 60) sum60 -= bars[i - 60].close;
+
+                    // MACD (12, 26, 9) 運算
+                    if (i === 0) {
+                        ema12 = b.close;
+                        ema26 = b.close;
+                        macdDea = 0;
+                    } else {
+                        ema12 = b.close * k12 + ema12 * (1 - k12);
+                        ema26 = b.close * k26 + ema26 * (1 - k26);
+                    }
+                    const macdDif = ema12 - ema26;
+                    macdDea = i === 0 ? macdDif : (macdDif * k9 + macdDea * (1 - k9));
+                    const macdHist = macdDif - macdDea;
+                    const macdAboveZero = macdDif >= 0;
+                    const macdHistTurnUp = i >= 2 && macdHist > prevMacdHist && (macdHist >= 0 || macdHist > prev2MacdHist);
+                    const macdGoldenCross = i >= 1 && macdDif >= macdDea && prevMacdDif < prevMacdDea;
 
                     // 前一日為基準的 5日/20日均量（不含當日，避免爆量當日稀釋量比）
                     const prevAvgVol5 = i >= 1 ? vSum5 / Math.min(5, i) : b.volLots;
@@ -756,7 +832,7 @@ function fetchRealMacroData_() {
                     const ret5dPct = i >= 5 && bars[i - 5].close > 0 ? ((b.close - bars[i - 5].close) / bars[i - 5].close) * 100 : dayChgPct;
                     const ret20dPct = i >= 20 && bars[i - 20].close > 0 ? ((b.close - bars[i - 20].close) / bars[i - 20].close) * 100 : ret5dPct;
 
-                    return {
+                    const rowOut = {
                         ...b,
                         prevClose,
                         dayChgPct: Number(dayChgPct.toFixed(2)),
@@ -764,6 +840,12 @@ function fetchRealMacroData_() {
                         ma10: Number(ma10.toFixed(2)),
                         ma20: Number(ma20.toFixed(2)),
                         ma60: Number(ma60.toFixed(2)),
+                        macdDif: Number(macdDif.toFixed(2)),
+                        macdDea: Number(macdDea.toFixed(2)),
+                        macdHist: Number(macdHist.toFixed(2)),
+                        macdAboveZero,
+                        macdHistTurnUp,
+                        macdGoldenCross,
                         prevAvgVol5: Math.round(prevAvgVol5),
                         prevAvgVol20: Math.round(prevAvgVol20),
                         volRatio5: prevAvgVol5 > 0 ? Number((b.volLots / prevAvgVol5).toFixed(2)) : 1,
@@ -781,6 +863,11 @@ function fetchRealMacroData_() {
                         ret5dPct: Number(ret5dPct.toFixed(2)),
                         ret20dPct: Number(ret20dPct.toFixed(2))
                     };
+                    prev2MacdHist = prevMacdHist;
+                    prevMacdHist = macdHist;
+                    prevMacdDif = macdDif;
+                    prevMacdDea = macdDea;
+                    return rowOut;
                 });
             };
 
@@ -838,7 +925,42 @@ function fetchRealMacroData_() {
                 return Number(cleaned);
             };
 
-            const MARKET_SNAP_KEY = "TW_FULL_MARKET_SNAP_V51";
+            const MARKET_SNAP_KEY = "TW_FULL_MARKET_SNAP_V52";
+            let INDUSTRY_MEM_MAP = null;
+
+            // 自動補齊個股官方產業分類（若快照來自 GAS 未帶 industry，1 次請求快取 24 小時補齊全市場 1,800+ 檔）
+            const enrichItemsWithIndustry = async (items, finmindToken = "") => {
+                if (!Array.isArray(items) || items.length === 0) return items;
+                const hasIndCount = items.filter(x => x.industry && String(x.industry).trim()).length;
+                if (hasIndCount >= items.length * 0.5) return items;
+
+                if (!INDUSTRY_MEM_MAP) {
+                    const tokParam = finmindToken.trim() ? `&token=${encodeURIComponent(finmindToken.trim())}` : "";
+                    const infoRes = await fetchFinMindJson(
+                        `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockInfo${tokParam}`,
+                        10000, false, 24 * 60 * 60 * 1000
+                    );
+                    if (Array.isArray(infoRes.data?.data) && infoRes.data.data.length > 200) {
+                        const broadSet = new Set(["電子工業", "化學生技醫療", "Index", "大盤", "所有證券", "股票"]);
+                        INDUSTRY_MEM_MAP = {};
+                        infoRes.data.data.forEach(inf => {
+                            const c = String(inf.stock_id || "").trim();
+                            const cat = String(inf.industry_category || "").trim();
+                            if (!c || !cat || cat === "Index" || cat === "大盤") return;
+                            if (!INDUSTRY_MEM_MAP[c] || (!broadSet.has(cat) && broadSet.has(INDUSTRY_MEM_MAP[c]))) {
+                                INDUSTRY_MEM_MAP[c] = cat;
+                            }
+                        });
+                    }
+                }
+                if (INDUSTRY_MEM_MAP) {
+                    return items.map(it => ({
+                        ...it,
+                        industry: it.industry || INDUSTRY_MEM_MAP[it.code] || ""
+                    }));
+                }
+                return items;
+            };
 
             /**
              * 一次抓回全市場 1,800+ 檔上市櫃普通股最新盤後總表（0 消耗或僅 1~2 次請求）
@@ -910,7 +1032,8 @@ function fetchRealMacroData_() {
                 }
 
                 if (chosenFast) {
-                    chosenFast.items.forEach(it => {
+                    const enrichedItems = await enrichItemsWithIndustry(chosenFast.items, finmindToken);
+                    enrichedItems.forEach(it => {
                         if (it.code && it.name) namePatch[it.code] = it.name;
                     });
                     registerStockNames(namePatch);
@@ -918,8 +1041,8 @@ function fetchRealMacroData_() {
                         ts: now,
                         source: chosenSource,
                         tradeDate: chosenFast.tradeDate || tradeDate,
-                        totalScanned: chosenFast.items.length,
-                        items: chosenFast.items
+                        totalScanned: enrichedItems.length,
+                        items: enrichedItems
                     };
                     try { sessionStorage.setItem(MARKET_SNAP_KEY, JSON.stringify(snap)); } catch (_) { }
                     return snap;
@@ -1100,7 +1223,8 @@ function fetchRealMacroData_() {
                 }
 
                 registerStockNames(namePatch);
-                const allItems = Array.from(itemsMap.values()).sort((a, b) => b.turnoverB - a.turnoverB);
+                const rawSorted = Array.from(itemsMap.values()).sort((a, b) => b.turnoverB - a.turnoverB);
+                const allItems = await enrichItemsWithIndustry(rawSorted, finmindToken);
                 const snapshot = {
                     ts: now,
                     source: sourceParts.join(" + ") || "全市場公開總表",
@@ -1126,8 +1250,71 @@ function fetchRealMacroData_() {
         // 3. 量化風控、中段魚身 100 分雷達、盤後選股與大數據歷史回測尋優引擎 (v5.0)
         // =========================================================================
         window.TW_ENGINES = (() => {
-            const { STOCK_DIR, LEADER_CODE_SET, DEFAULT_STRATEGY_PARAMS } = window.TW_CONSTANTS;
+            const { STOCK_DIR, LEADER_CODE_SET, DEFAULT_STRATEGY_PARAMS, RADAR_SECTOR_GROUPS } = window.TW_CONSTANTS;
             const { safeNum, fmtNum, fmtSign, fmtInt, roundTwTick } = window.TW_UTILS;
+
+            // 預建立題材池 Set 提升 O(1) 查詢效能
+            const SECTOR_LOOKUP = (RADAR_SECTOR_GROUPS || []).map(g => ({
+                ...g,
+                codeSet: new Set(g.codes || [])
+            }));
+
+            const resolveStockSectorInfo = (item) => {
+                const code = String(item?.code || "").trim();
+                const ind = String(item?.industry || "").trim();
+                const sectorKeys = ["ALL"];
+                const themeBadges = [];
+                for (const g of SECTOR_LOOKUP) {
+                    if (g.key === "ALL") continue;
+                    const hitCode = g.codeSet.has(code);
+                    const hitInd = ind && g.industries && g.industries.some(x => ind.includes(x));
+                    if (hitCode || hitInd) {
+                        sectorKeys.push(g.key);
+                        if (g.isTheme) themeBadges.push(g.shortLabel);
+                    }
+                }
+                return {
+                    sectorKeys,
+                    themeBadges,
+                    industryLabel: ind || (themeBadges[0] ? themeBadges[0].replace(/^[^\u4e00-\u9fa5A-Za-z]+/, "") : "上市櫃")
+                };
+            };
+
+            // 全市場題材與類股當日資金共振排行榜（找出今日錢流向哪個細分族群）
+            const summarizeHotSectors = (snapshotItems) => {
+                if (!Array.isArray(snapshotItems) || snapshotItems.length === 0) return [];
+                const stats = [];
+                for (const g of SECTOR_LOOKUP) {
+                    if (g.key === "ALL") continue;
+                    const members = snapshotItems.filter(it => {
+                        if (it.volLots < 250 && it.turnoverB < 0.5) return false;
+                        const hitCode = g.codeSet.has(it.code);
+                        const hitInd = it.industry && g.industries && g.industries.some(x => String(it.industry).includes(x));
+                        return hitCode || hitInd;
+                    });
+                    if (members.length < 3) continue;
+                    const upCnt = members.filter(x => x.dayChgPct > 0).length;
+                    const strongCnt = members.filter(x => x.dayChgPct >= 2.5).length;
+                    const avgChg = members.reduce((a, x) => a + safeNum(x.dayChgPct, 0), 0) / members.length;
+                    const totalTurnB = members.reduce((a, x) => a + safeNum(x.turnoverB, 0), 0);
+                    const upRatio = Math.round((upCnt / members.length) * 100);
+                    const leader = [...members].sort((a, b) => (b.dayChgPct * 2 + Math.min(8, b.turnoverB)) - (a.dayChgPct * 2 + Math.min(8, a.turnoverB)))[0];
+                    const heatScore = avgChg * 12 + (upRatio - 50) * 0.45 + Math.min(20, strongCnt * 2.5) + Math.min(18, Math.log10(Math.max(1, totalTurnB)) * 8);
+                    stats.push({
+                        key: g.key,
+                        shortLabel: g.shortLabel,
+                        label: g.label,
+                        count: members.length,
+                        upRatio,
+                        strongCnt,
+                        avgChg: Number(avgChg.toFixed(2)),
+                        totalTurnB: Number(totalTurnB.toFixed(1)),
+                        leaderText: leader ? `${leader.name}(${fmtSign(leader.dayChgPct, 1)})` : "",
+                        heatScore
+                    });
+                }
+                return stats.sort((a, b) => b.heatScore - a.heatScore).slice(0, 6);
+            };
 
             // 計算 ATR 自適應停損百分比（限制在 4.2% ~ 8.5% 安全走廊，兼顧洗盤容忍與大賠保護）
             const computeAdaptiveStopPct = (atrPct, params = DEFAULT_STRATEGY_PARAMS) => {
@@ -1529,8 +1716,13 @@ function fetchRealMacroData_() {
                 if (params.requireMa20DeductSafe && b.close < b.ma20DeductPrice * 0.99) return null;
 
                 // 6. RSI(14) 黃金動能區間與 K棒上影線防避雷針
-                if (b.rsi14 < params.rsiMin || b.rsi14 > params.rsiMax) return null;
-                if (b.upperShadowRatio > params.maxUpperShadowRatio) return null;
+                if (b.rsi14 < safeNum(params.rsiMin, 45) || b.rsi14 > safeNum(params.rsiMax, 72)) return null;
+                if (b.upperShadowRatio > safeNum(params.maxUpperShadowRatio, 0.42)) return null;
+
+                // 6.5 MACD 動能共振濾網（可選：不限 / 柱狀體翻揚 / 0軸上 / 0軸上+柱狀體翻揚）
+                if (params.macdMode === "HIST_UP" && !b.macdHistTurnUp) return null;
+                if (params.macdMode === "ABOVE_ZERO" && !b.macdAboveZero) return null;
+                if (params.macdMode === "ZERO_AND_UP" && !(b.macdAboveZero && b.macdHistTurnUp)) return null;
 
                 // 7. 歷史籌碼附加濾網（若有載入法人與融資歷史資料時啟用）
                 if (chipMap && chipMap[b.date]) {
@@ -2002,24 +2194,34 @@ function fetchRealMacroData_() {
             const selectFullMarketCandidates = (snapshotItems, options = {}) => {
                 const {
                     focusMode = "ALL",   // ALL | FRESH_BREAKOUT | HOT_MAINSTREAM | INST_ADOPT
+                    sectorFilter = "ALL",// ALL 或 RADAR_SECTOR_GROUPS 內的 key
                     maxPrice = 0,        // 0 = 不限, >0 限制最高股價
                     scanLimit = 30,      // 進入第二階段精篩檔數 (20 ~ 60)
                     blacklistCodes = []
                 } = options;
 
                 const blSet = new Set((blacklistCodes || []).map(c => String(c).toUpperCase()));
-                // 先依全市場成交金額排序賦予官方熱度排名
+                const isSpecificSector = Boolean(sectorFilter && sectorFilter !== "ALL");
+                // 先依全市場成交金額排序賦予官方熱度排名，並解析題材與產業歸屬
                 const ranked = [...(snapshotItems || [])]
                     .sort((a, b) => safeNum(b.turnoverB, 0) - safeNum(a.turnoverB, 0))
-                    .map((it, idx) => ({ ...it, turnoverRank: idx + 1 }));
+                    .map((it, idx) => {
+                        const secInfo = resolveStockSectorInfo(it);
+                        return { ...it, turnoverRank: idx + 1, ...secInfo };
+                    });
 
                 const filtered = ranked.filter(it => {
                     if (blSet.has(it.code)) return false;
+                    if (isSpecificSector && !it.sectorKeys.includes(sectorFilter)) return false;
                     if (maxPrice > 0 && it.close > maxPrice) return false;
-                    // 流動性基本門檻：成交量 >= 1,500 張 或 成交金額 >= 4 億元（保留高價千金主流股）
-                    if (it.volLots < 1500 && it.turnoverB < 4.0) return false;
-                    // 剔除當日暴跌破位股
-                    if (it.dayChgPct < -3.5) return false;
+                    // 指定細分題材（如光通訊CPO、半導體設備）時適度放寬流動性門檻，避免漏掉高價低張數設備股與上櫃新星
+                    if (isSpecificSector) {
+                        if (it.volLots < 250 && it.turnoverB < 0.6) return false;
+                        if (it.dayChgPct < -6.5) return false;
+                    } else {
+                        if (it.volLots < 1500 && it.turnoverB < 4.0) return false;
+                        if (it.dayChgPct < -3.5) return false;
+                    }
                     return true;
                 });
 
@@ -2060,13 +2262,14 @@ function fetchRealMacroData_() {
             /**
              * 第二階段深度精篩：判定「🚀 首根剛突破 20/60 日頸線」、「🔥 RS 強勢資金主流」與「🏦 投信/土洋新認養」
              */
-            const analyzeRadarCandidate = (snapItem, indSeries, taiexRet = { ret5d: 0, ret20d: 0 }, instData = [], marginData = [], strategyParams = DEFAULT_STRATEGY_PARAMS, budgetWan = 20, totalCapitalWan = 200) => {
+            const analyzeRadarCandidate = (snapItem, indSeries, taiexRet = { ret5d: 0, ret20d: 0 }, instData = [], marginData = [], sblData = [], strategyParams = DEFAULT_STRATEGY_PARAMS, budgetWan = 20, totalCapitalWan = 200) => {
                 const code = snapItem.code;
                 const name = snapItem.name || STOCK_DIR[code] || code;
                 if (!Array.isArray(indSeries) || indSeries.length < 25) {
                     return null;
                 }
 
+                const secInfo = snapItem.sectorKeys ? snapItem : resolveStockSectorInfo(snapItem);
                 const last = indSeries[indSeries.length - 1];
                 const prev = indSeries[indSeries.length - 2] || last;
                 const prev5 = indSeries[Math.max(0, indSeries.length - 6)];
@@ -2083,12 +2286,27 @@ function fetchRealMacroData_() {
                 const volRatio5 = last.volRatio5;
                 const upperShadow = last.upperShadowRatio;
 
+                // MACD 技術面動能狀態
+                const macdDif = last.macdDif, macdDea = last.macdDea, macdHist = last.macdHist;
+                const macdAboveZero = Boolean(last.macdAboveZero);
+                const macdHistTurnUp = Boolean(last.macdHistTurnUp);
+                const macdGoldenCross = Boolean(last.macdGoldenCross);
+                let macdStatusText = "0軸下整理";
+                if (macdAboveZero && macdHistTurnUp) {
+                    macdStatusText = macdHist >= 0 ? "🔥0軸上紅柱翻揚" : "📈0軸上綠縮腳";
+                } else if (macdAboveZero) {
+                    macdStatusText = "➕0軸上多頭";
+                } else if (macdHistTurnUp) {
+                    macdStatusText = macdHist >= 0 ? "⚡剛翻紅柱轉強" : "🌱綠柱縮腳翻揚";
+                }
+
                 // 1. 相對大盤強弱度 RS (超額報酬 %)
                 const rs5d = Number((last.ret5dPct - safeNum(taiexRet.ret5d, 0)).toFixed(1));
                 const rs20d = Number((last.ret20dPct - safeNum(taiexRet.ret20d, 0)).toFixed(1));
 
-                // 2. 籌碼解析：外資與投信近 5 日、是否投信首買轉強、是否土洋同買
-                let f5d = 0, t5d = 0, t1d = safeNum(snapItem.trustNetLots, 0), f1d = 0;
+                // 2. 籌碼解析：外資與投信近 5 日、融資近 3 日增減、借券賣出近 5 日防雷
+                let f5d = safeNum(snapItem.instNetLots, 0), t5d = safeNum(snapItem.trustNetLots, 0);
+                let t1d = safeNum(snapItem.trustNetLots, 0), f1d = 0;
                 let isTrustFirstBuy = false;
                 if (Array.isArray(instData) && instData.length > 0) {
                     const byD = {};
@@ -2114,14 +2332,48 @@ function fetchRealMacroData_() {
                 }
                 const isTwinBuy = f5d > 0 && t5d > 0;
 
+                // 融資使用率與近 3 日融資增減（偵測散戶短線追高暴增）
                 let marginUsagePct = null;
+                let marginDiff3d = null;
                 if (Array.isArray(marginData) && marginData.length > 0) {
                     const sortedM = [...marginData].sort((a, b) => String(a.date).localeCompare(String(b.date)));
                     const lm = sortedM[sortedM.length - 1];
-                    const bal = Number(lm.MarginPurchaseTodayBalance || 0);
-                    const lim = Number(lm.MarginPurchaseLimit || 0);
-                    if (lim > 0) marginUsagePct = Number(((bal / lim) * 100).toFixed(1));
+                    const balRaw = Number(lm.MarginPurchaseTodayBalance || 0);
+                    const limRaw = Number(lm.MarginPurchaseLimit || 0);
+                    const div = (balRaw >= 500000 && balRaw % 1000 === 0) ? 1000 : 1;
+                    if (limRaw > 0) marginUsagePct = Number(((balRaw / limRaw) * 100).toFixed(1));
+                    if (sortedM.length >= 4) {
+                        const p3 = sortedM[sortedM.length - 4];
+                        marginDiff3d = Math.round((balRaw - Number(p3.MarginPurchaseTodayBalance || 0)) / div);
+                    } else if (lm.MarginPurchaseYesterdayBalance !== undefined) {
+                        marginDiff3d = Math.round((balRaw - Number(lm.MarginPurchaseYesterdayBalance || 0)) / div);
+                    }
                 }
+                const isMarginSurge = (marginUsagePct !== null && marginUsagePct >= 25) ||
+                    (marginDiff3d !== null && marginDiff3d > Math.max(1500, last.prevAvgVol20 * 0.35) && (f1d + t1d) <= 0);
+
+                // 借券賣出餘額與近 5 日空單連增偵測
+                let sblSellBal = null;
+                let sblDiff5d = null;
+                let sblIncDays5d = 0;
+                if (Array.isArray(sblData) && sblData.length > 0) {
+                    const sortedSbl = [...sblData].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+                    const rec6 = sortedSbl.slice(-6);
+                    const lastSbl = rec6[rec6.length - 1];
+                    sblSellBal = Math.round(Number(lastSbl.SBLShortSalesCurrentDayBalance || 0) / 1000);
+                    const firstSbl = rec6[0];
+                    sblDiff5d = sblSellBal - Math.round(Number(firstSbl.SBLShortSalesPreviousDayBalance ?? firstSbl.SBLShortSalesCurrentDayBalance ?? 0) / 1000);
+                    const rec5 = sortedSbl.slice(-5);
+                    rec5.forEach(r => {
+                        const curB = Number(r.SBLShortSalesCurrentDayBalance || 0);
+                        const prvB = Number(r.SBLShortSalesPreviousDayBalance ?? curB);
+                        if (curB - prvB > 0) sblIncDays5d++;
+                    });
+                }
+                const minMeaningfulSbl = Math.max(150, Math.round(last.prevAvgVol20 * 0.08));
+                const isSblDanger = (sblIncDays5d >= 4 && sblDiff5d !== null && sblDiff5d >= minMeaningfulSbl) ||
+                    (sblDiff5d !== null && sblDiff5d > Math.max(800, last.prevAvgVol20 * 0.25));
+                const isCleanChip = !isMarginSurge && !isSblDanger;
 
                 // 3. 三大黃金型態精準判定
                 // 型態 A：【🚀 首根剛突破頸線】
@@ -2150,23 +2402,35 @@ function fetchRealMacroData_() {
 
                 // 標籤陣列與綜合強度評分 (0~100)
                 const tags = [];
+                if (secInfo.themeBadges && secInfo.themeBadges.length > 0) {
+                    tags.push(secInfo.themeBadges[0]);
+                } else if (secInfo.industryLabel && secInfo.industryLabel !== "上市櫃") {
+                    tags.push(`🏭 ${secInfo.industryLabel}`);
+                }
                 if (isFreshBreakout) tags.push(broke60High ? "🚀 首根破60日大頸線" : "🚀 首根剛破20日頸線");
-                if (boxTight && broke20Close) tags.push(`📦 15日量縮箱型壓縮(${last.boxRange15dPct.toFixed(0)}%)`);
-                if (isHotMainstream) tags.push(`🔥 資金主流(RS強大盤+${rs20d}%)`);
+                if (macdAboveZero && macdHistTurnUp) tags.push(macdGoldenCross ? "⚡ MACD零軸金叉翻揚" : "📈 MACD零軸翻揚");
+                else if (macdHistTurnUp) tags.push("🌱 MACD柱狀體翻揚");
+                if (boxTight && broke20Close) tags.push(`📦 15日箱型壓縮(${last.boxRange15dPct.toFixed(0)}%)`);
+                if (isHotMainstream) tags.push(`🔥 資金主流(RS+${rs20d}%)`);
                 if (isTrustFirstBuy) tags.push("🏦 投信首買點火");
                 else if (isTwinBuy) tags.push("🤝 外資投信土洋同買");
-                else if (t5d >= 150) tags.push(`🏦 投信近5日買+${t5d.toLocaleString()}張`);
-                if (snapItem.turnoverRank <= 30) tags.push(`💰 全市場成交值 #${snapItem.turnoverRank}`);
+                else if (t5d >= 150) tags.push(`🏦 投信近5日+${t5d.toLocaleString()}張`);
+                if (isSblDanger) tags.push(`⚠️ 借券賣出連增(${sblIncDays5d}天)`);
+                else if (isMarginSurge) tags.push("⚠️ 融資偏高或急增");
+                if (snapItem.turnoverRank <= 30) tags.push(`💰 成交值 #${snapItem.turnoverRank}`);
 
                 let radarScore = 30;
-                if (aboveMa20 && ma20Up) radarScore += 15;
-                if (aboveMa60) radarScore += 10;
-                if (isFreshBreakout) radarScore += 22;
+                if (aboveMa20 && ma20Up) radarScore += 14;
+                if (aboveMa60) radarScore += 9;
+                if (isFreshBreakout) radarScore += 20;
                 else if (broke20Close && bias20 <= 12) radarScore += 10;
-                if (boxTight) radarScore += 6;
+                if (macdAboveZero && macdHistTurnUp) radarScore += 8;
+                else if (macdHistTurnUp || macdAboveZero) radarScore += 4;
+                if (boxTight) radarScore += 5;
                 if (rs20d >= 8) radarScore += 10; else if (rs20d >= 4) radarScore += 6;
                 if (isTwinBuy || isTrustFirstBuy) radarScore += 12; else if (f5d + t5d > 0) radarScore += 6;
-                if (rsi14 >= 50 && rsi14 <= 73) radarScore += 6;
+                if (rsi14 >= 50 && rsi14 <= 73) radarScore += 5;
+                if (!isCleanChip) radarScore -= 12; // 融資急增或借券空單壓頂扣分
                 if (bias20 > 14 || rsi14 > 78) radarScore -= 18; // 魚尾過熱扣分
                 if (upperShadow > 0.45) radarScore -= 12; // 長上影線避雷針扣分
                 radarScore = Math.max(10, Math.min(99, Math.round(radarScore)));
@@ -2233,8 +2497,14 @@ function fetchRealMacroData_() {
                     volRatio20, volRatio5,
                     neckline20d: last.prevCloseHigh20d,
                     boxRange15dPct: last.boxRange15dPct,
+                    macdDif, macdDea, macdHist, macdAboveZero, macdHistTurnUp, macdGoldenCross, macdStatusText,
+                    sectorKeys: secInfo.sectorKeys || ["ALL"],
+                    themeBadges: secInfo.themeBadges || [],
+                    industryLabel: secInfo.industryLabel || "上市櫃",
                     rs5d, rs20d,
-                    f5d, t5d, t1d, f1d, marginUsagePct,
+                    f5d, t5d, t1d, f1d, isTwinBuy, isTrustFirstBuy,
+                    marginUsagePct, marginDiff3d, isMarginSurge,
+                    sblSellBal, sblDiff5d, sblIncDays5d, isSblDanger, isCleanChip,
                     isFreshBreakout,
                     isHotMainstream,
                     isInstAdopt,
@@ -2270,6 +2540,8 @@ function fetchRealMacroData_() {
                 summarizeBacktestTrades,
                 runParameterGridSearch,
                 LEGACY_V49_PARAMS,
+                resolveStockSectorInfo,
+                summarizeHotSectors,
                 selectFullMarketCandidates,
                 analyzeRadarCandidate
             };
@@ -2286,7 +2558,7 @@ function fetchRealMacroData_() {
             K_STOCKS, K_ACCS, K_MACRO, K_JOURNAL, K_CLOUD, K_CLOUD_LEGACY,
             K_FINMIND, K_GEMINI, K_CAP, K_BLACKLIST, K_BUDGET, K_STRATEGY_PARAMS,
             DEFAULT_ACCOUNTS, DEFAULT_STRATEGY_PARAMS, INDUSTRY_SECTORS,
-            DEFAULT_MACRO, DEFAULT_JOURNAL, STOCK_DIR, SCREENER_POOLS, BROKER_RULES_TEXT,
+            DEFAULT_MACRO, DEFAULT_JOURNAL, STOCK_DIR, SCREENER_POOLS, RADAR_SECTOR_GROUPS, BROKER_RULES_TEXT,
             INITIAL_STOCKS, APPS_SCRIPT_CODE
         } = window.TW_CONSTANTS;
 
@@ -2301,8 +2573,65 @@ function fetchRealMacroData_() {
             computeAdaptiveStopPct, computeMacroAllocation, normalizeStock,
             evaluateFishBody, evaluateBuySignals, evaluateStock,
             runSingleStockBacktest, summarizeBacktestTrades, runParameterGridSearch,
-            LEGACY_V49_PARAMS, selectFullMarketCandidates, analyzeRadarCandidate
+            LEGACY_V49_PARAMS, summarizeHotSectors, selectFullMarketCandidates, analyzeRadarCandidate
         } = window.TW_ENGINES;
+
+        // 可自由退格清空、支援小數點與邊界自動校正的智慧數值輸入框（徹底解決無法刪除重填問題）
+        function EditableNumberInput({ value, onChangeValue, fallback = 0, min, max, step = "any", className = "", placeholder = "" }) {
+            const [draft, setDraft] = useState(value !== undefined && value !== null ? String(value) : "");
+            const [focused, setFocused] = useState(false);
+
+            useEffect(() => {
+                if (!focused) {
+                    setDraft(value !== undefined && value !== null ? String(value) : "");
+                }
+            }, [value, focused]);
+
+            const commitValue = (rawStr) => {
+                const trimmed = String(rawStr ?? "").trim();
+                let num = (trimmed === "" || trimmed === "-" || trimmed === "." || trimmed === "-.") ? fallback : Number(trimmed);
+                if (!Number.isFinite(num)) num = fallback;
+                if (min !== undefined && num < min) num = min;
+                if (max !== undefined && num > max) num = max;
+                setDraft(String(num));
+                onChangeValue(num);
+            };
+
+            return (
+                <input
+                    type="text"
+                    inputMode="decimal"
+                    step={step}
+                    placeholder={placeholder}
+                    value={focused ? draft : (value !== undefined && value !== null ? String(value) : "")}
+                    onFocus={() => {
+                        setFocused(true);
+                        setDraft(value !== undefined && value !== null ? String(value) : "");
+                    }}
+                    onChange={e => {
+                        const v = e.target.value;
+                        if (!/^-?\d*\.?\d*$/.test(v)) return;
+                        setDraft(v);
+                        if (v !== "" && v !== "-" && v !== "." && v !== "-." && !v.endsWith(".")) {
+                            const parsed = Number(v);
+                            if (Number.isFinite(parsed)) {
+                                onChangeValue(parsed);
+                            }
+                        }
+                    }}
+                    onBlur={() => {
+                        setFocused(false);
+                        commitValue(draft);
+                    }}
+                    onKeyDown={e => {
+                        if (e.key === "Enter") {
+                            e.currentTarget.blur();
+                        }
+                    }}
+                    className={className}
+                />
+            );
+        }
 
         // 錯誤邊界保護元件
         class ErrorBoundary extends React.Component {
@@ -2511,8 +2840,14 @@ function fetchRealMacroData_() {
             const [showParamEditor, setShowParamEditor] = useState(false);
             const abortBtRef = useRef(false);
 
-            // 🔥 全市場 1,800+ 檔熱門主流 ＆ 首根剛突破雷達狀態
+            // 🔥 全市場 1,800+ 檔熱門主流 ＆ 首根剛突破雷達狀態（含題材類股、MACD、資券借券防雷）
             const [radarFocus, setRadarFocus] = useState("ALL"); // ALL | FRESH_BREAKOUT | HOT_MAINSTREAM | INST_ADOPT
+            const [radarSectorFilter, setRadarSectorFilter] = useState("ALL"); // 類股與細分題材過濾
+            const [radarScannedSector, setRadarScannedSector] = useState("ALL");
+            const [radarMacdFilter, setRadarMacdFilter] = useState("NONE"); // NONE | HIST_UP | ZERO_AND_UP | ABOVE_ZERO
+            const [radarInstFilter, setRadarInstFilter] = useState("NONE"); // NONE | INST_ANY_BUY | TRUST_BUY | TWIN_BUY
+            const [radarCleanChipOnly, setRadarCleanChipOnly] = useState(false); // 排除融資急增與借券賣出連增
+            const [radarHotSectors, setRadarHotSectors] = useState([]);
             const [radarMaxPrice, setRadarMaxPrice] = useState(0); // 0=不限, 150, 300, 600
             const [radarScanLimit, setRadarScanLimit] = useState(30); // 20 | 30 | 45
             const [radarViewFilter, setRadarViewFilter] = useState("QUALIFIED"); // QUALIFIED | FRESH_BREAKOUT | HOT_MAINSTREAM | INST_ADOPT | ALL
@@ -2751,15 +3086,39 @@ function fetchRealMacroData_() {
                 setTimeout(() => { executeBacktest("SINGLE", clean, false); }, 50);
             };
 
+            // 開啟網頁時靜默預載全市場盤後快照，0秒呈現「今日資金最強題材族群排行」
+            useEffect(() => {
+                let alive = true;
+                (async () => {
+                    try {
+                        const snap = await fetchFullMarketSnapshot({ finmindToken, cloudUrl, forceRefresh: false });
+                        if (alive && snap && Array.isArray(snap.items) && snap.items.length >= 300) {
+                            setRadarMeta(prev => prev.totalMarketCount > 0 ? prev : {
+                                source: snap.source || "官方全市場總表",
+                                tradeDate: snap.tradeDate || "",
+                                totalMarketCount: snap.items.length
+                            });
+                            setRadarHotSectors(summarizeHotSectors(snap.items));
+                        }
+                    } catch (_) { }
+                })();
+                return () => { alive = false; };
+            }, []);
+
             // =========================================================================
             // 5.5 🔥 全市場 1,800+ 檔熱門主流 ＆ 首根剛突破雷達執行器
             // =========================================================================
-            const runFullMarketRadar = async (forceRefreshSnap = false) => {
+            const runFullMarketRadar = async (forceRefreshSnap = false, overrideSector = null) => {
                 if (isScanningRadar) return;
+                const activeSec = overrideSector !== null ? overrideSector : radarSectorFilter;
+                if (overrideSector !== null) setRadarSectorFilter(overrideSector);
+                const secObj = (RADAR_SECTOR_GROUPS || []).find(g => g.key === activeSec);
+                const secLabel = secObj && activeSec !== "ALL" ? secObj.shortLabel : "全市場";
+
                 setIsScanningRadar(true);
                 abortRadarRef.current = false;
                 setRadarResults([]);
-                setRadarProgress({ cur: 0, total: 100, text: "📡 第一階段：正在讀取全市場盤後快照 (GitHub Actions / Google 雲端雙軌直連)..." });
+                setRadarProgress({ cur: 0, total: 100, text: `📡 第一階段：正在讀取全市場盤後快照（鎖定範圍：${secLabel}）...` });
 
                 try {
                     const snap = await fetchFullMarketSnapshot({ finmindToken, cloudUrl, forceRefresh: forceRefreshSnap });
@@ -2780,6 +3139,8 @@ function fetchRealMacroData_() {
                         tradeDate: snap.tradeDate || "",
                         totalMarketCount: snap.items.length
                     });
+                    setRadarHotSectors(summarizeHotSectors(snap.items));
+                    setRadarScannedSector(activeSec);
 
                     // 取得大盤 TAIEX 近 20 日與近 5 日漲幅，作為計算個股 RS 相對強弱度基準
                     const start95 = new Date(Date.now() - 140 * 86400000).toISOString().slice(0, 10);
@@ -2792,16 +3153,17 @@ function fetchRealMacroData_() {
                         taiexRet = { ret5d: lastTx.ret5dPct, ret20d: lastTx.ret20dPct };
                     }
 
-                    // 第一階段漏斗：從 1,800+ 檔挑出 Top N 資金焦點與紅K突破候選股
+                    // 第一階段漏斗：從 1,800+ 檔（或指定題材類股）挑出 Top N 資金焦點與紅K突破候選股
                     const candidates = selectFullMarketCandidates(snap.items, {
                         focusMode: radarFocus,
+                        sectorFilter: activeSec,
                         maxPrice: radarMaxPrice,
                         scanLimit: radarScanLimit,
                         blacklistCodes
                     });
 
                     if (candidates.length === 0) {
-                        setRadarProgress({ cur: 1, total: 1, text: "⚠️ 在此股價上限與流動性條件下無符合初篩之標的，請放寬股價限制再試。" });
+                        setRadarProgress({ cur: 1, total: 1, text: `⚠️ 在【${secLabel}】與目前股價上限下無符合初篩之標的，請放寬股價上限或切換類股再試。` });
                         setIsScanningRadar(false);
                         return;
                     }
@@ -2809,24 +3171,25 @@ function fetchRealMacroData_() {
                     const collected = [];
                     const total = candidates.length;
 
-                    // 第二階段：以 2 檔微批次溫和載入日 K 與法人/融資，兼顧速度與防限流
+                    // 第二階段：以 2 檔微批次溫和載入日 K、法人、融資與借券賣出，兼顧速度與防限流
                     for (let i = 0; i < total; i += 2) {
                         if (abortRadarRef.current) break;
                         const batch = candidates.slice(i, i + 2);
                         setRadarProgress({
                             cur: Math.min(total, i + batch.length),
                             total,
-                            text: `🔍 第二階段精篩 (${Math.min(total, i + batch.length)}/${total})：從全市場 ${snap.items.length} 檔鎖定檢驗 ${batch.map(x => `${x.code}${x.name}`).join("、")} ...`
+                            text: `🔍 第二階段精篩 (${Math.min(total, i + batch.length)}/${total}) [${secLabel}]：檢驗 MACD・法人・資券借券 ${batch.map(x => `${x.code}${x.name}`).join("、")} ...`
                         });
 
                         const batchResults = await Promise.all(batch.map(async (cand) => {
-                            const [pRes, iRes, mRes] = await Promise.all([
+                            const [pRes, iRes, mRes, sblRes] = await Promise.all([
                                 fetchFinMindJson(fmUrl("TaiwanStockPrice", cand.code, start95), 9000),
                                 fetchFinMindJson(fmUrl("TaiwanStockInstitutionalInvestorsBuySell", cand.code, start35), 8500),
-                                fetchFinMindJson(fmUrl("TaiwanStockMarginPurchaseShortSale", cand.code, start35), 8500)
+                                fetchFinMindJson(fmUrl("TaiwanStockMarginPurchaseShortSale", cand.code, start35), 8500),
+                                fetchFinMindJson(fmUrl("TaiwanDailyShortSaleBalances", cand.code, start35), 8000)
                             ]);
-                            if (pRes.rateLimited || iRes.rateLimited || mRes.rateLimited) {
-                                return { _rateLimited: true, errorMsg: pRes.errorMsg || iRes.errorMsg || mRes.errorMsg };
+                            if (pRes.rateLimited) {
+                                return { _rateLimited: true, errorMsg: pRes.errorMsg };
                             }
                             const indSeries = computeIndicatorSeries(pRes.data?.data || []);
                             return analyzeRadarCandidate(
@@ -2835,6 +3198,7 @@ function fetchRealMacroData_() {
                                 taiexRet,
                                 iRes.data?.data || [],
                                 mRes.data?.data || [],
+                                sblRes.data?.data || [],
                                 strategyParams,
                                 budgetWan,
                                 totalCapitalWan
@@ -2866,9 +3230,9 @@ function fetchRealMacroData_() {
                     setRadarProgress({
                         cur: total,
                         total,
-                        text: `✅ 全市場 ${snap.items.length} 檔掃描完成！共抓出 🚀首根剛突破 ${freshCnt} 檔 ｜ 🔥熱門主流 ${mainCnt} 檔 ｜ 🏦法人新認養 ${instCnt} 檔`
+                        text: `✅ 【${secLabel}】共檢驗 ${collected.length} 檔完成！抓出 🚀首根剛突破 ${freshCnt} 檔 ｜ 🔥熱門主流 ${mainCnt} 檔 ｜ 🏦法人新認養 ${instCnt} 檔`
                     });
-                    setBannerMsg(`🔥 全市場主流與突破雷達完成！從 ${snap.items.length} 檔上市櫃抓出 ${freshCnt} 檔首根剛破頸線股、${mainCnt} 檔資金主流股！`);
+                    setBannerMsg(`🔥 【${secLabel}】主流與突破雷達完成！抓出 ${freshCnt} 檔首根剛破頸線股、${mainCnt} 檔資金主流股！`);
                 } finally {
                     setIsScanningRadar(false);
                 }
@@ -3800,25 +4164,43 @@ function fetchRealMacroData_() {
             }, [screenerResults, screenerFilter]);
 
             const radarStats = useMemo(() => {
-                const all = [...radarResults].sort((a, b) => b.radarScore - a.radarScore || b.rs20d - a.rs20d);
-                const qualified = all.filter(r => r.isQualified && r.primaryCategory !== "OVERHEAT");
-                const freshBreak = all.filter(r => r.isFreshBreakout);
-                const mainstream = all.filter(r => r.isHotMainstream);
-                const instAdopt = all.filter(r => r.isInstAdopt);
-                let display = all;
-                if (radarViewFilter === "QUALIFIED") display = qualified.length ? qualified : all;
-                else if (radarViewFilter === "FRESH_BREAKOUT") display = freshBreak;
+                const hasAdvFilter = radarSectorFilter !== "ALL" || radarMacdFilter !== "NONE" || radarInstFilter !== "NONE" || radarCleanChipOnly;
+                const baseFiltered = [...radarResults]
+                    .filter(r => {
+                        if (radarSectorFilter !== "ALL" && !(r.sectorKeys || []).includes(radarSectorFilter)) return false;
+                        if (radarMacdFilter === "HIST_UP" && !r.macdHistTurnUp) return false;
+                        if (radarMacdFilter === "ABOVE_ZERO" && !r.macdAboveZero) return false;
+                        if (radarMacdFilter === "ZERO_AND_UP" && !(r.macdAboveZero && r.macdHistTurnUp)) return false;
+                        if (radarInstFilter === "INST_ANY_BUY" && !(r.t5d > 0 || r.f5d > 0 || r.t1d > 0)) return false;
+                        if (radarInstFilter === "TRUST_BUY" && !(r.t5d > 0 || r.t1d > 0)) return false;
+                        if (radarInstFilter === "TWIN_BUY" && !r.isTwinBuy) return false;
+                        if (radarCleanChipOnly && !r.isCleanChip) return false;
+                        return true;
+                    })
+                    .sort((a, b) => b.radarScore - a.radarScore || b.rs20d - a.rs20d);
+
+                const qualified = baseFiltered.filter(r => r.isQualified && r.primaryCategory !== "OVERHEAT");
+                const freshBreak = baseFiltered.filter(r => r.isFreshBreakout);
+                const mainstream = baseFiltered.filter(r => r.isHotMainstream);
+                const instAdopt = baseFiltered.filter(r => r.isInstAdopt);
+                let display = baseFiltered;
+                if (radarViewFilter === "QUALIFIED") {
+                    display = qualified.length ? qualified : (hasAdvFilter ? baseFiltered : baseFiltered);
+                } else if (radarViewFilter === "FRESH_BREAKOUT") display = freshBreak;
                 else if (radarViewFilter === "HOT_MAINSTREAM") display = mainstream;
                 else if (radarViewFilter === "INST_ADOPT") display = instAdopt;
+
                 return {
-                    allCount: all.length,
+                    rawCount: radarResults.length,
+                    allCount: baseFiltered.length,
                     qualifiedCount: qualified.length,
                     freshCount: freshBreak.length,
                     mainCount: mainstream.length,
                     instCount: instAdopt.length,
+                    hasAdvFilter,
                     display
                 };
-            }, [radarResults, radarViewFilter]);
+            }, [radarResults, radarViewFilter, radarSectorFilter, radarMacdFilter, radarInstFilter, radarCleanChipOnly]);
 
             const filteredBtTrades = useMemo(() => {
                 if (!btResult?.allTrades) return [];
@@ -4213,7 +4595,7 @@ function fetchRealMacroData_() {
                                                     onClick={() => runFullMarketRadar(false)}
                                                     className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 hover:from-rose-500 hover:to-amber-400 text-white font-black shadow-lg transition whitespace-nowrap"
                                                 >
-                                                    🔥 掃描全市場主流
+                                                    {radarSectorFilter !== "ALL" ? "🔥 掃描選定類股" : "🔥 掃描全市場主流"}
                                                 </button>
                                                 <button
                                                     type="button"
@@ -4234,6 +4616,117 @@ function fetchRealMacroData_() {
                                             </button>
                                         )}
                                     </div>
+                                </div>
+
+                                {/* 進階自訂篩選台：題材類股 × MACD 0軸翻揚 × 法人與資券借券防雷 */}
+                                <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-[11px] font-black text-sky-300">
+                                            🎛️ 進階自訂濾網（題材類股 ＋ MACD 零軸翻揚 ＋ 法人資券借券防雷｜已掃描結果可 0 秒即時切換過濾）
+                                        </span>
+                                        {(radarSectorFilter !== "ALL" || radarMacdFilter !== "NONE" || radarInstFilter !== "NONE" || radarCleanChipOnly) && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setRadarSectorFilter("ALL");
+                                                    setRadarMacdFilter("NONE");
+                                                    setRadarInstFilter("NONE");
+                                                    setRadarCleanChipOnly(false);
+                                                }}
+                                                className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold"
+                                            >
+                                                ↺ 重置進階濾網
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+                                        <div className="lg:col-span-4 space-y-1">
+                                            <label className="text-slate-400 font-bold block text-[11px]">4. 題材／產業類股（支援細分概念股）</label>
+                                            <div className="flex gap-1.5">
+                                                <select
+                                                    value={radarSectorFilter}
+                                                    onChange={e => setRadarSectorFilter(e.target.value)}
+                                                    className="flex-1 bg-slate-900 border border-sky-500/45 rounded-lg px-2 py-1.5 text-sky-200 font-bold"
+                                                >
+                                                    {(RADAR_SECTOR_GROUPS || []).map(g => (
+                                                        <option key={g.key} value={g.key}>{g.label}</option>
+                                                    ))}
+                                                </select>
+                                                {radarSectorFilter !== "ALL" && radarScannedSector !== radarSectorFilter && !isScanningRadar && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => runFullMarketRadar(false, radarSectorFilter)}
+                                                        className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-black whitespace-nowrap shadow"
+                                                        title="直接從全市場 1,800+ 檔專門撈出此題材的所有活躍股進行深度精篩"
+                                                    >
+                                                        ⚡ 專掃此族
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="lg:col-span-3 space-y-1">
+                                            <label className="text-slate-400 font-bold block text-[11px]">5. 技術面 MACD 動能</label>
+                                            <select
+                                                value={radarMacdFilter}
+                                                onChange={e => setRadarMacdFilter(e.target.value)}
+                                                className="w-full bg-slate-900 border border-emerald-500/40 rounded-lg px-2 py-1.5 text-emerald-300 font-bold"
+                                            >
+                                                <option value="NONE">📊 不限 MACD 狀態</option>
+                                                <option value="HIST_UP">📈 OSC 柱狀體翻揚（綠縮腳/翻紅）</option>
+                                                <option value="ZERO_AND_UP">🔥 0 軸上 ＋ 柱狀體翻揚（高勝率推薦）</option>
+                                                <option value="ABOVE_ZERO">➕ DIF 在 0 軸之上（中期多頭）</option>
+                                            </select>
+                                        </div>
+
+                                        <div className="lg:col-span-3 space-y-1">
+                                            <label className="text-slate-400 font-bold block text-[11px]">6. 外資／投信籌碼條件</label>
+                                            <select
+                                                value={radarInstFilter}
+                                                onChange={e => setRadarInstFilter(e.target.value)}
+                                                className="w-full bg-slate-900 border border-amber-500/40 rounded-lg px-2 py-1.5 text-amber-200 font-bold"
+                                            >
+                                                <option value="NONE">🏦 不限外資／投信動向</option>
+                                                <option value="INST_ANY_BUY">✨ 投信或外資偏多 (近5日買超)</option>
+                                                <option value="TRUST_BUY">🎯 投信認養 (今日或5日買超&gt;0)</option>
+                                                <option value="TWIN_BUY">🤝 外資＋投信土洋同買</option>
+                                            </select>
+                                        </div>
+
+                                        <div className="lg:col-span-2">
+                                            <label className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border cursor-pointer font-bold transition select-none ${radarCleanChipOnly ? "bg-emerald-500/20 border-emerald-400 text-emerald-200" : "bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500"}`}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={radarCleanChipOnly}
+                                                    onChange={e => setRadarCleanChipOnly(e.target.checked)}
+                                                />
+                                                <span>🛡️ 資券借券防雷</span>
+                                            </label>
+                                        </div>
+                                    </div>
+
+                                    {/* 今日全市場最強資金共振族群 Top 6 快捷膠囊 */}
+                                    {radarHotSectors.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-800/80">
+                                            <span className="text-[11px] font-bold text-rose-300">🔥 今日資金共振最強族群（點擊直接專掃該族群）：</span>
+                                            {radarHotSectors.map((sec, idx) => (
+                                                <button
+                                                    key={sec.key}
+                                                    type="button"
+                                                    disabled={isScanningRadar}
+                                                    onClick={() => runFullMarketRadar(false, sec.key)}
+                                                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition ${radarSectorFilter === sec.key
+                                                            ? "bg-rose-500 text-white border-rose-300 shadow"
+                                                            : "bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700"
+                                                        }`}
+                                                    title={`活躍 ${sec.count} 檔｜紅盤比 ${sec.upRatio}%｜總成交 ${sec.totalTurnB} 億｜領漲：${sec.leaderText}`}
+                                                >
+                                                    #{idx + 1} {sec.shortLabel} <span className={valColor(sec.avgChg)}>{fmtSign(sec.avgChg, 1)}</span> <span className="text-[10px] text-slate-400">({sec.upRatio}%紅)</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
 
                                 {/* 全市場總表資訊與進度條 */}
@@ -4316,8 +4809,38 @@ function fetchRealMacroData_() {
                             ) : (
                                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
                                     {radarStats.display.length === 0 ? (
-                                        <div className="lg:col-span-2 p-8 text-center bg-slate-900 border border-slate-800 rounded-2xl text-slate-400">
-                                            此子分類下暫無符合條件標的，可切換至「⭐ 精選主流與剛突破」或「全部精篩候選」檢視。
+                                        <div className="lg:col-span-2 p-8 text-center bg-slate-900 border border-slate-800 rounded-2xl text-slate-300 space-y-2.5">
+                                            <div className="font-bold text-sm">目前篩選組合下共 0 檔符合（已掃描母體：{radarStats.rawCount} 檔）</div>
+                                            <div className="text-xs text-slate-400">
+                                                {radarSectorFilter !== "ALL" && radarScannedSector !== radarSectorFilter
+                                                    ? "您剛切換了特定題材／類股，點擊下方按鈕可直接從全市場 1,800+ 檔專門撈出該族群所有個股進行精篩！"
+                                                    : "建議可放寬上方「MACD 動能」、「外資／投信」條件，或切換至「全部精篩候選」檢視。"}
+                                            </div>
+                                            <div className="flex flex-wrap justify-center gap-2 pt-1">
+                                                {radarSectorFilter !== "ALL" && radarScannedSector !== radarSectorFilter && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => runFullMarketRadar(false, radarSectorFilter)}
+                                                        className="px-4 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black"
+                                                    >
+                                                        ⚡ 立即專掃此題材／類股全部標的
+                                                    </button>
+                                                )}
+                                                {radarStats.hasAdvFilter && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setRadarMacdFilter("NONE");
+                                                            setRadarInstFilter("NONE");
+                                                            setRadarCleanChipOnly(false);
+                                                            setRadarViewFilter("ALL");
+                                                        }}
+                                                        className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold"
+                                                    >
+                                                        ↺ 放寬技術與籌碼過濾檢視全部
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
                                     ) : radarStats.display.map(r => (
                                         <article
@@ -4397,7 +4920,7 @@ function fetchRealMacroData_() {
                                                 {r.headline}
                                             </div>
 
-                                            {/* 六宮格核心突破與主流籌碼指標 */}
+                                            {/* 六宮格核心突破、MACD動能與資券借券指標 */}
                                             <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono">
                                                 <div className="p-2 rounded-lg bg-slate-950 border border-slate-800">
                                                     <div className="text-slate-400 font-sans text-[10px]">20日箱型頸線</div>
@@ -4406,15 +4929,15 @@ function fetchRealMacroData_() {
                                                     </div>
                                                 </div>
                                                 <div className="p-2 rounded-lg bg-slate-950 border border-slate-800">
-                                                    <div className="text-slate-400 font-sans text-[10px]">RS強於大盤(20日)</div>
-                                                    <div className={`font-bold mt-0.5 ${r.rs20d >= 4 ? "text-rose-400" : r.rs20d >= 0 ? "text-amber-300" : "text-emerald-400"}`}>
-                                                        {fmtSign(r.rs20d, 1)}
+                                                    <div className="text-slate-400 font-sans text-[10px]">MACD 動能 (DIF/OSC)</div>
+                                                    <div className={`font-bold mt-0.5 text-[10px] ${r.macdAboveZero && r.macdHistTurnUp ? "text-rose-300" : r.macdHistTurnUp || r.macdAboveZero ? "text-emerald-300" : "text-slate-400"}`}>
+                                                        {r.macdStatusText} ({r.macdDif}/{r.macdHist})
                                                     </div>
                                                 </div>
                                                 <div className="p-2 rounded-lg bg-slate-950 border border-slate-800">
-                                                    <div className="text-slate-400 font-sans text-[10px]">月線乖離 / RSI</div>
-                                                    <div className={`font-bold mt-0.5 ${r.bias20 <= 11 ? "text-emerald-300" : "text-rose-400"}`}>
-                                                        {fmtSign(r.bias20, 1)} / {r.rsi14}
+                                                    <div className="text-slate-400 font-sans text-[10px]">RS強大盤 / 乖離·RSI</div>
+                                                    <div className={`font-bold mt-0.5 ${r.rs20d >= 4 && r.bias20 <= 11 ? "text-rose-400" : r.bias20 > 13 ? "text-amber-300" : "text-emerald-300"}`}>
+                                                        {fmtSign(r.rs20d, 1)} / {fmtSign(r.bias20, 1)}·{r.rsi14}
                                                     </div>
                                                 </div>
                                                 <div className="p-2 rounded-lg bg-slate-950 border border-slate-800">
@@ -4422,13 +4945,13 @@ function fetchRealMacroData_() {
                                                     <div className={`font-bold mt-0.5 ${valColor(r.t5d)}`}>{fmtInt(r.t5d)} / {fmtInt(r.t1d)}張</div>
                                                 </div>
                                                 <div className="p-2 rounded-lg bg-slate-950 border border-slate-800">
-                                                    <div className="text-slate-400 font-sans text-[10px]">外資近5日</div>
-                                                    <div className={`font-bold mt-0.5 ${valColor(r.f5d)}`}>{fmtInt(r.f5d, "張")}</div>
+                                                    <div className="text-slate-400 font-sans text-[10px]">外資近5日 / 今日</div>
+                                                    <div className={`font-bold mt-0.5 ${valColor(r.f5d)}`}>{fmtInt(r.f5d)} / {fmtInt(r.f1d)}張</div>
                                                 </div>
                                                 <div className="p-2 rounded-lg bg-slate-950 border border-slate-800">
-                                                    <div className="text-slate-400 font-sans text-[10px]">融資使用率</div>
-                                                    <div className={`font-bold mt-0.5 ${r.marginUsagePct !== null && r.marginUsagePct >= 20 ? "text-rose-400" : "text-emerald-300"}`}>
-                                                        {r.marginUsagePct === null ? "-" : `${r.marginUsagePct}%`}
+                                                    <div className="text-slate-400 font-sans text-[10px]">融資率(3日) / 借券5日</div>
+                                                    <div className={`font-bold mt-0.5 text-[10px] ${!r.isCleanChip ? "text-rose-400" : "text-emerald-300"}`}>
+                                                        {r.marginUsagePct === null ? "-" : `${r.marginUsagePct}%`}{r.marginDiff3d !== null ? `(${fmtInt(r.marginDiff3d)})` : ""}｜{r.sblDiff5d !== null ? `${fmtInt(r.sblDiff5d)}張` : "-"}
                                                     </div>
                                                 </div>
                                             </div>
@@ -4593,7 +5116,7 @@ function fetchRealMacroData_() {
                                                 單股/小池回測時額外載入歷史法人與融資濾網
                                             </label>
                                         </div>
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+                                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
                                             <div>
                                                 <label className="text-[11px] text-slate-400 block">進場買點模式</label>
                                                 <select value={strategyParams.entryMode} onChange={e => setStrategyParams(p => ({ ...p, entryMode: e.target.value, name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-bold">
@@ -4601,6 +5124,15 @@ function fetchRealMacroData_() {
                                                     <option value="PULLBACK">僅買點A (量縮回踩)</option>
                                                     <option value="BREAKOUT">僅買點B (帶量起漲)</option>
                                                     <option value="FRESH_BREAKOUT">僅買點C (首根破20日頸線)</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] text-slate-400 block">MACD 動能共振濾網</label>
+                                                <select value={strategyParams.macdMode || "NONE"} onChange={e => setStrategyParams(p => ({ ...p, macdMode: e.target.value, name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-emerald-500/40 rounded px-2 py-1 text-emerald-300 font-bold">
+                                                    <option value="NONE">不限 MACD</option>
+                                                    <option value="HIST_UP">OSC 柱狀體翻揚</option>
+                                                    <option value="ZERO_AND_UP">0 軸上 ＋ 柱狀體翻揚</option>
+                                                    <option value="ABOVE_ZERO">DIF 在 0 軸之上</option>
                                                 </select>
                                             </div>
                                             <div>
@@ -4613,25 +5145,41 @@ function fetchRealMacroData_() {
                                             {strategyParams.stopLossMode === "ATR" ? (
                                                 <div>
                                                     <label className="text-[11px] text-slate-400 block">ATR 倍數 (建議 2.0)</label>
-                                                    <input type="number" step="0.1" min="1.2" max="3.5" value={strategyParams.atrMultiplier} onChange={e => setStrategyParams(p => ({ ...p, atrMultiplier: safeNum(e.target.value, 2.0), name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono" />
+                                                    <EditableNumberInput step="0.1" min={0.8} max={5.0} fallback={2.0} value={strategyParams.atrMultiplier} onChangeValue={val => setStrategyParams(p => ({ ...p, atrMultiplier: val, name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-white font-mono focus:outline-none" />
                                                 </div>
                                             ) : (
                                                 <div>
                                                     <label className="text-[11px] text-slate-400 block">固定停損 %</label>
-                                                    <input type="number" step="0.5" min="3" max="12" value={strategyParams.fixedStopLossPct} onChange={e => setStrategyParams(p => ({ ...p, fixedStopLossPct: safeNum(e.target.value, 6.0), name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono" />
+                                                    <EditableNumberInput step="0.5" min={2.0} max={20.0} fallback={6.0} value={strategyParams.fixedStopLossPct} onChangeValue={val => setStrategyParams(p => ({ ...p, fixedStopLossPct: val, name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-white font-mono focus:outline-none" />
                                                 </div>
                                             )}
                                             <div>
+                                                <label className="text-[11px] text-slate-400 block">第一階段半倉落袋 (+%)</label>
+                                                <EditableNumberInput step="0.5" min={2.0} max={30.0} fallback={7.0} value={strategyParams.partialExitPct ?? 7.0} onChangeValue={val => setStrategyParams(p => ({ ...p, partialExitPct: val, name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-rose-200 font-mono focus:outline-none" />
+                                            </div>
+                                            <div>
                                                 <label className="text-[11px] text-slate-400 block">觸發保本門檻 (+%)</label>
-                                                <input type="number" step="0.5" value={strategyParams.breakevenTriggerPct} onChange={e => setStrategyParams(p => ({ ...p, breakevenTriggerPct: safeNum(e.target.value, 8), name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-amber-300 font-mono" />
+                                                <EditableNumberInput step="0.5" min={2.0} max={30.0} fallback={7.0} value={strategyParams.breakevenTriggerPct} onChangeValue={val => setStrategyParams(p => ({ ...p, breakevenTriggerPct: val, name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-amber-300 font-mono focus:outline-none" />
                                             </div>
                                             <div>
                                                 <label className="text-[11px] text-slate-400 block">移動停利門檻 (+%)</label>
-                                                <input type="number" step="1" value={strategyParams.trailTriggerPct} onChange={e => setStrategyParams(p => ({ ...p, trailTriggerPct: safeNum(e.target.value, 15), name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-emerald-300 font-mono" />
+                                                <EditableNumberInput step="1" min={5.0} max={50.0} fallback={15.0} value={strategyParams.trailTriggerPct} onChangeValue={val => setStrategyParams(p => ({ ...p, trailTriggerPct: val, name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-emerald-300 font-mono focus:outline-none" />
                                             </div>
                                             <div>
                                                 <label className="text-[11px] text-slate-400 block">時間停損天數 (0=關)</label>
-                                                <input type="number" step="1" min="0" max="30" value={strategyParams.timeStopDays} onChange={e => setStrategyParams(p => ({ ...p, timeStopDays: safeNum(e.target.value, 12), name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sky-300 font-mono" />
+                                                <EditableNumberInput step="1" min={0} max={60} fallback={12} value={strategyParams.timeStopDays} onChangeValue={val => setStrategyParams(p => ({ ...p, timeStopDays: Math.round(val), name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-sky-300 font-mono focus:outline-none" />
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] text-slate-400 block">RSI 區間下限 ~ 上限</label>
+                                                <div className="mt-1 flex items-center gap-1">
+                                                    <EditableNumberInput step="1" min={10} max={70} fallback={45} value={strategyParams.rsiMin} onChangeValue={val => setStrategyParams(p => ({ ...p, rsiMin: val, name: "自訂微調策略參數" }))} className="w-1/2 bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-white font-mono text-center focus:outline-none" />
+                                                    <span className="text-slate-500">~</span>
+                                                    <EditableNumberInput step="1" min={50} max={95} fallback={72} value={strategyParams.rsiMax} onChangeValue={val => setStrategyParams(p => ({ ...p, rsiMax: val, name: "自訂微調策略參數" }))} className="w-1/2 bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-white font-mono text-center focus:outline-none" />
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] text-slate-400 block">買點B 帶量倍數 (≥x)</label>
+                                                <EditableNumberInput step="0.05" min={1.0} max={4.0} fallback={1.35} value={strategyParams.breakoutVolRatioMin} onChangeValue={val => setStrategyParams(p => ({ ...p, breakoutVolRatioMin: val, name: "自訂微調策略參數" }))} className="mt-1 w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 text-purple-200 font-mono focus:outline-none" />
                                             </div>
                                         </div>
                                         <div className="flex flex-wrap items-center gap-4 pt-1">
@@ -4653,7 +5201,7 @@ function fetchRealMacroData_() {
                                             </label>
                                             <div className="flex items-center gap-1.5 ml-auto">
                                                 <span className="text-slate-400">單筆模擬倉位占比</span>
-                                                <input type="number" min="10" max="100" step="5" value={btPosWeightPct} onChange={e => setBtPosWeightPct(safeNum(e.target.value, 20))} className="w-14 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right font-mono text-white" />
+                                                <EditableNumberInput min={5} max={100} step="5" fallback={20} value={btPosWeightPct} onChangeValue={val => setBtPosWeightPct(val)} className="w-14 bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-1.5 py-0.5 text-right font-mono text-white focus:outline-none" />
                                                 <span className="text-slate-400">%</span>
                                             </div>
                                         </div>
@@ -4981,7 +5529,7 @@ function fetchRealMacroData_() {
                                     <div className="flex flex-wrap items-center gap-2">
                                         <div className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-1.5">
                                             <span className="text-slate-400">單筆上限</span>
-                                            <input type="number" min="5" max="50" step="1" value={budgetWan} onChange={e => setBudgetWan(Math.max(5, Math.min(50, safeNum(e.target.value, 20))))} className="w-12 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right font-mono font-bold text-amber-300" />
+                                            <EditableNumberInput min={1} max={500} step="1" fallback={20} value={budgetWan} onChangeValue={val => setBudgetWan(val)} className="w-14 bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-1.5 py-0.5 text-right font-mono font-bold text-amber-300 focus:outline-none" />
                                             <span className="text-slate-400">萬</span>
                                         </div>
                                         <button type="button" onClick={() => copyWithFeedback(buildDailyScreenerPlanText(), "daily_plan")} className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black transition">
@@ -5277,7 +5825,7 @@ function fetchRealMacroData_() {
                                 ].map(f => (
                                     <div key={f.key} className={`p-2.5 rounded-xl bg-slate-950 border ${f.warn ? "border-rose-500/70" : "border-slate-800"}`}>
                                         <div className="text-[11px] text-slate-400">{f.label}</div>
-                                        <input type="number" step={f.step} value={marketFilter[f.key] ?? ""} onChange={e => setMarketFilter(p => ({ ...p, [f.key]: safeNum(e.target.value, 0) }))} className={`mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 font-mono font-bold text-sm ${f.warn ? "text-rose-300" : "text-white"}`} />
+                                        <EditableNumberInput step={f.step} fallback={0} value={marketFilter[f.key] ?? 0} onChangeValue={val => setMarketFilter(p => ({ ...p, [f.key]: val }))} className={`mt-1 w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-2 py-1 font-mono font-bold text-sm focus:outline-none ${f.warn ? "text-rose-300" : "text-white"}`} />
                                     </div>
                                 ))}
                                 <div className={`p-2.5 rounded-xl bg-slate-950 border ${marketFilter.taiexBelowMa20 ? "border-rose-500/70" : "border-slate-800"}`}>
@@ -5296,7 +5844,7 @@ function fetchRealMacroData_() {
                                         <span className="font-bold text-slate-200">📊 實際持股水位 vs. 建議上限</span>
                                         <div className="flex items-center gap-1">
                                             <span className="text-slate-400">總本金</span>
-                                            <input type="number" min="10" step="10" value={totalCapitalWan} onChange={e => setTotalCapitalWan(Math.max(10, safeNum(e.target.value, 100)))} className="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-right font-mono font-bold text-amber-300" />
+                                            <EditableNumberInput min={10} step="10" fallback={100} value={totalCapitalWan} onChangeValue={val => setTotalCapitalWan(val)} className="w-16 bg-slate-950 border border-slate-700 focus:border-amber-400 rounded px-1.5 py-0.5 text-right font-mono font-bold text-amber-300 focus:outline-none" />
                                             <span className="text-slate-400">萬</span>
                                         </div>
                                     </div>
@@ -6097,7 +6645,7 @@ function fetchRealMacroData_() {
                                     ].map(f => (
                                         <div key={f.k}>
                                             <label className="text-slate-400 block mb-1">{f.l}</label>
-                                            <input type={f.t} step={f.s} value={editingStock[f.k]} onChange={e => setStocks(p => p.map(x => x.id === editingStock.id ? { ...x, [f.k]: safeNum(e.target.value, 0) } : x))} className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white font-mono" />
+                                            <EditableNumberInput step={f.s} fallback={0} value={editingStock[f.k]} onChangeValue={val => setStocks(p => p.map(x => x.id === editingStock.id ? { ...x, [f.k]: val } : x))} className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded px-2 py-1.5 text-white font-mono focus:outline-none" />
                                         </div>
                                     ))}
                                 </div>
