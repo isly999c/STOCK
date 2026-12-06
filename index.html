@@ -7303,6 +7303,371 @@ function fetchRealMacroData_() {
                                     </div>
                                 )}
 
+                                {/* 進度條 */}
+                                {btProgress.total > 0 && (
+                                    <div className="space-y-1">
+                                        <div className="flex justify-between text-[11px] font-mono text-slate-300">
+                                            <span>{btProgress.text}</span>
+                                            <span>{Math.round((btProgress.cur / Math.max(1, btProgress.total)) * 100)}%</span>
+                                        </div>
+                                        <div className="h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                                            <div className="h-full bg-gradient-to-r from-purple-500 via-emerald-400 to-amber-400 transition-all duration-300" style={{ width: `${Math.round((btProgress.cur / Math.max(1, btProgress.total)) * 100)}%` }} />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 尚未執行回測時的引導面板 */}
+                            {!btResult ? (
+                                <div className="bg-slate-900/70 border border-dashed border-purple-500/40 rounded-2xl p-8 text-center space-y-3">
+                                    <div className="text-3xl">🔬</div>
+                                    <div className="text-sm font-black text-slate-100">準備好驗證並提升您的台股實戰勝率！</div>
+                                    <p className="text-xs text-slate-400 max-w-2xl mx-auto leading-relaxed">
+                                        點選上方「🚀 執行回測」或「🔬 尋優」，系統會自動抓取真實歷史日 K 與 TAIEX 大盤月線，逐日模擬「13:20 尾盤進場、ATR/-6% 停損、+8% 實質保本、+15% 移動停利與時間停損」，並直接對比 v4.9 原始公式與 v5.0 優化版的勝率提升幅度！
+                                    </p>
+                                    <div className="flex flex-wrap justify-center gap-2 pt-2">
+                                        <button onClick={() => executeBacktest("POOL", null, true)} className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white font-black rounded-xl shadow-lg">
+                                            ⚡ 一鍵跑「親民龍頭 12 檔」大數據回測＋36組參數尋優
+                                        </button>
+                                        <button onClick={() => jumpToSingleStockBacktest("2449")} className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-bold rounded-xl">
+                                            🎯 範例：單獨回測 2449 京元電子
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    {/* v5.0 優化版 vs v4.9 原始公式 勝率提升對照橫幅 */}
+                                    {btLegacyResult && btLegacyResult.totalTrades > 0 && (
+                                        <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-950/50 via-slate-900 to-purple-950/40 border border-emerald-500/45 flex flex-wrap items-center justify-between gap-3">
+                                            <div className="space-y-0.5">
+                                                <div className="font-black text-emerald-300 text-sm">
+                                                    🏆 策略進化實證：當前策略 vs. v4.9 原始基準公式（同區間同標的真實對決）
+                                                </div>
+                                                <div className="text-[11px] text-slate-300">
+                                                    透過大盤月線保護、60MA 季線、RSI 防過熱、ATR 自適應停損與時間停損，有效過濾假突破與空頭連環停損！
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                                                <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
+                                                    勝率：<span className="text-slate-400">{btLegacyResult.winRate}%</span> → <b className="text-emerald-300 text-sm">{btResult.winRate}%</b>
+                                                    <span className={`ml-1 font-bold ${btResult.winRate >= btLegacyResult.winRate ? "text-amber-300" : "text-rose-400"}`}>
+                                                        ({fmtSign(btResult.winRate - btLegacyResult.winRate, 1)})
+                                                    </span>
+                                                </div>
+                                                <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
+                                                    獲利因子：<span className="text-slate-400">{btLegacyResult.profitFactor}</span> → <b className="text-emerald-300 text-sm">{btResult.profitFactor}</b>
+                                                </div>
+                                                <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
+                                                    最大回撤：<span className="text-slate-400">{btLegacyResult.maxDrawdownPct}%</span> → <b className="text-sky-300 text-sm">{btResult.maxDrawdownPct}%</b>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* 6 大核心量化績效指標卡 */}
+                                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                                        <div className="p-3 rounded-2xl bg-slate-900 border border-emerald-500/40">
+                                            <div className="text-[11px] text-slate-400">實戰總勝率 (扣稅費)</div>
+                                            <div className={`text-xl font-mono font-black mt-1 ${btResult.winRate >= 55 ? "text-emerald-300" : btResult.winRate >= 45 ? "text-amber-300" : "text-rose-400"}`}>
+                                                {btResult.winRate}%
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 font-mono mt-0.5">{btResult.winCount}勝 / {btResult.lossCount}敗 (共{btResult.totalTrades}筆)</div>
+                                        </div>
+                                        <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800">
+                                            <div className="text-[11px] text-slate-400">獲利因子 (Profit Factor)</div>
+                                            <div className={`text-xl font-mono font-black mt-1 ${btResult.profitFactor >= 1.8 ? "text-emerald-300" : btResult.profitFactor >= 1.2 ? "text-amber-300" : "text-rose-400"}`}>
+                                                {btResult.profitFactor}
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 mt-0.5">&gt;1.5 具正期望值優勢</div>
+                                        </div>
+                                        <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800">
+                                            <div className="text-[11px] text-slate-400">單筆期望淨報酬</div>
+                                            <div className={`text-xl font-mono font-black mt-1 ${btResult.expectancyPct > 0 ? "text-rose-400" : "text-emerald-400"}`}>
+                                                {fmtSign(btResult.expectancyPct, 2)}
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 font-mono mt-0.5">均賺 {fmtSign(btResult.avgWinPct, 1)} / 均賠 {fmtSign(btResult.avgLossPct, 1)}</div>
+                                        </div>
+                                        <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800">
+                                            <div className="text-[11px] text-slate-400">風報比 (Payoff Ratio)</div>
+                                            <div className="text-xl font-mono font-black text-amber-300 mt-1">{btResult.payoffRatio} : 1</div>
+                                            <div className="text-[10px] text-slate-400 mt-0.5">平均持有 {btResult.avgHoldDays} 交易日</div>
+                                        </div>
+                                        <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800">
+                                            <div className="text-[11px] text-slate-400">組合累積淨值報酬</div>
+                                            <div className={`text-xl font-mono font-black mt-1 ${btResult.totalPortfolioReturnPct >= 0 ? "text-rose-400" : "text-emerald-400"}`}>
+                                                {fmtSign(btResult.totalPortfolioReturnPct, 1)}
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 mt-0.5">單筆投入 {btPosWeightPct}% 資金複利</div>
+                                        </div>
+                                        <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800">
+                                            <div className="text-[11px] text-slate-400">最大水下回撤 (MDD)</div>
+                                            <div className={`text-xl font-mono font-black mt-1 ${Math.abs(btResult.maxDrawdownPct) <= 8 ? "text-sky-300" : "text-rose-400"}`}>
+                                                {btResult.maxDrawdownPct}%
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 mt-0.5">帳戶歷史最深回檔控制</div>
+                                        </div>
+                                    </div>
+
+                                    {/* 淨值曲線圖 + 買點 A/B 勝率拆解與出場歸因 */}
+                                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+                                        <div className="lg:col-span-8">
+                                            <EquityCurveChart curve={btResult.equityCurve} legacyCurve={btLegacyResult?.equityCurve} />
+                                        </div>
+                                        <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+                                            <div className="font-black text-amber-300">🎯 買點 A vs 買點 B 真實勝率拆解</div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div className="p-2.5 rounded-xl bg-slate-950 border border-emerald-500/35 space-y-1">
+                                                    <div className="text-[11px] text-emerald-300 font-bold">🎯 買點A：量縮回踩</div>
+                                                    <div className="text-lg font-mono font-black text-white">{btResult.pullbackStats.winRate}% <span className="text-[10px] text-slate-400">勝率</span></div>
+                                                    <div className="text-[11px] font-mono text-slate-300">樣本 {btResult.pullbackStats.count} 筆｜均報酬 {fmtSign(btResult.pullbackStats.avgNet)}</div>
+                                                </div>
+                                                <div className="p-2.5 rounded-xl bg-slate-950 border border-sky-500/35 space-y-1">
+                                                    <div className="text-[11px] text-sky-300 font-bold">🚀 買點B：帶量起漲</div>
+                                                    <div className="text-lg font-mono font-black text-white">{btResult.breakoutStats.winRate}% <span className="text-[10px] text-slate-400">勝率</span></div>
+                                                    <div className="text-[11px] font-mono text-slate-300">樣本 {btResult.breakoutStats.count} 筆｜均報酬 {fmtSign(btResult.breakoutStats.avgNet)}</div>
+                                                </div>
+                                            </div>
+                                            <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                                                <div className="font-bold text-slate-300 text-[11px]">📊 出場原因分布（驗證保本與移停鎖利效果）</div>
+                                                <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+                                                    {Object.entries(btResult.reasonBreakdown).map(([k, v]) => (
+                                                        <div key={k} className="flex items-center justify-between text-[11px] font-mono bg-slate-950 px-2.5 py-1 rounded border border-slate-800/80">
+                                                            <span className="font-sans text-slate-300">{k}</span>
+                                                            <span>{v.count} 筆 (<b className={v.avgNet >= 0 ? "text-rose-400" : "text-emerald-400"}>{fmtSign(v.avgNet, 1)}</b>)</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* 🔬 36 組網格尋優 Top 8 黃金參數排行榜 */}
+                                    {btGridTopList.length > 0 && (
+                                        <div className="bg-slate-900 border-2 border-amber-500/55 rounded-2xl p-4 space-y-3 shadow-xl">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div>
+                                                    <h3 className="text-sm font-black text-amber-300">🔬 AI 網格尋優 Top 8 高勝率參數排行榜（點擊「⚡ 套用」立即升級全系統選股！）</h3>
+                                                    <p className="text-[11px] text-slate-400">綜合評分同時考量「高勝率 + 高獲利因子 + 正期望報酬 + 低水下回撤 + 足夠交易樣本數」，防止過度擬合。</p>
+                                                </div>
+                                            </div>
+                                            <div className="overflow-x-auto">
+                                                <table className="w-full text-left text-[11px]">
+                                                    <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                                                        <tr>
+                                                            <th className="p-2">排名</th>
+                                                            <th className="p-2">策略組合配置</th>
+                                                            <th className="p-2 text-right">交易筆數</th>
+                                                            <th className="p-2 text-right">實戰勝率</th>
+                                                            <th className="p-2 text-right">獲利因子</th>
+                                                            <th className="p-2 text-right">單筆期望值</th>
+                                                            <th className="p-2 text-right">累積報酬</th>
+                                                            <th className="p-2 text-right">最大回撤</th>
+                                                            <th className="p-2 text-center">一鍵套用</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-slate-800 font-mono">
+                                                        {btGridTopList.map((item, idx) => (
+                                                            <tr key={idx} className={idx === 0 ? "bg-amber-950/20" : "hover:bg-slate-800/40"}>
+                                                                <td className="p-2 font-black text-amber-300">#{idx + 1}</td>
+                                                                <td className="p-2 font-sans font-bold text-slate-100">{item.params.name}</td>
+                                                                <td className="p-2 text-right text-slate-300">{item.summary.totalTrades}</td>
+                                                                <td className="p-2 text-right font-black text-emerald-300">{item.summary.winRate}%</td>
+                                                                <td className="p-2 text-right text-amber-200">{item.summary.profitFactor}</td>
+                                                                <td className={`p-2 text-right font-bold ${item.summary.expectancyPct >= 0 ? "text-rose-400" : "text-emerald-400"}`}>{fmtSign(item.summary.expectancyPct)}</td>
+                                                                <td className={`p-2 text-right font-bold ${item.summary.totalPortfolioReturnPct >= 0 ? "text-rose-400" : "text-emerald-400"}`}>{fmtSign(item.summary.totalPortfolioReturnPct, 1)}</td>
+                                                                <td className="p-2 text-right text-sky-300">{item.summary.maxDrawdownPct}%</td>
+                                                                <td className="p-2 text-center font-sans">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setStrategyParams(item.params);
+                                                                            setBannerMsg(`⚡ 已套用第 #${idx + 1} 名高勝率參數【${item.params.name}】！現在前往「🔍 盤後自動選股」將直接以此組黃金規則篩股！`);
+                                                                        }}
+                                                                        className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black transition"
+                                                                    >
+                                                                        ⚡ 套用此組
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* 個股股性適配排行榜（找出高勝率提款機 vs 洗盤黑名單） */}
+                                    {btResult.perStockSummary.length > 0 && (
+                                        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <h3 className="text-sm font-black text-emerald-300">🏆 標的股性適配度與歷史勝率排行（挑高勝率股做、避開洗盤股 = 勝率再跳一級！）</h3>
+                                                <span className="text-[11px] text-slate-400">若某檔歷史勝率 &lt;40% 且總損益為負，代表主力常假突破洗盤，可一鍵加入黑名單避開！</span>
+                                            </div>
+                                            <div className="overflow-x-auto max-h-64">
+                                                <table className="w-full text-left text-[11px]">
+                                                    <thead className="bg-slate-950 text-slate-400 sticky top-0">
+                                                        <tr>
+                                                            <th className="p-2">標的</th>
+                                                            <th className="p-2 text-right">訊號次數</th>
+                                                            <th className="p-2 text-right">歷史勝率</th>
+                                                            <th className="p-2 text-right">單筆均報酬</th>
+                                                            <th className="p-2 text-right">策略累計淨報酬</th>
+                                                            <th className="p-2 text-right">同期買進持有</th>
+                                                            <th className="p-2">大數據股性診斷</th>
+                                                            <th className="p-2 text-center">動作</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-slate-800 font-mono">
+                                                        {btResult.perStockSummary.map(st => (
+                                                            <tr key={st.code} className="hover:bg-slate-800/40">
+                                                                <td className="p-2 font-sans font-bold text-amber-200">{st.code} {st.name}</td>
+                                                                <td className="p-2 text-right text-slate-300">{st.tradeCount} 次</td>
+                                                                <td className={`p-2 text-right font-black ${st.winRate >= 55 ? "text-emerald-300" : st.winRate < 40 ? "text-rose-400" : "text-amber-200"}`}>{st.winRate}%</td>
+                                                                <td className={`p-2 text-right ${valColor(st.avgNetPct)}`}>{fmtSign(st.avgNetPct)}</td>
+                                                                <td className={`p-2 text-right font-bold ${valColor(st.sumNetPct)}`}>{fmtSign(st.sumNetPct, 1)}</td>
+                                                                <td className={`p-2 text-right ${valColor(st.buyHoldPct)}`}>{fmtSign(st.buyHoldPct, 1)}</td>
+                                                                <td className="p-2 font-sans">{st.bestFit}</td>
+                                                                <td className="p-2 text-center font-sans">
+                                                                    <div className="flex justify-center gap-1">
+                                                                        <button onClick={() => { setLookupCode(st.code); runQuickLookup(st.code); }} className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300">🔎 現況</button>
+                                                                        {st.tradeCount >= 3 && st.winRate < 40 && st.sumNetPct < 0 && !blacklistCodes.includes(st.code) && (
+                                                                            <button
+                                                                                onClick={() => {
+                                                                                    setBlacklistInput(prev => prev ? `${prev}, ${st.code}` : st.code);
+                                                                                    setBannerMsg(`🧊 已將股性不合標的【${st.code} ${st.name}】加入選股黑名單，提高未來整體勝率！`);
+                                                                                }}
+                                                                                className="px-2 py-0.5 rounded bg-rose-950 hover:bg-rose-800 text-rose-200"
+                                                                            >
+                                                                                🧊 避開
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* 逐筆歷史交易明細核實表 */}
+                                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <h3 className="text-sm font-black text-sky-300">📜 逐筆歷史交易核實明細表（共 {filteredBtTrades.length} 筆）</h3>
+                                            <div className="flex flex-wrap gap-1">
+                                                {[
+                                                    ["ALL", "全部交易"],
+                                                    ["WIN", "✅ 獲利單"],
+                                                    ["LOSS", "🛡️ 停損單"],
+                                                    ["PULLBACK", "🎯 買點A(回踩)"],
+                                                    ["BREAKOUT", "🚀 買點B(起漲)"]
+                                                ].map(([k, lb]) => (
+                                                    <button key={k} onClick={() => setBtTradeFilter(k)} className={`px-2.5 py-1 rounded-lg font-bold ${btTradeFilter === k ? "bg-sky-500 text-slate-950" : "bg-slate-950 text-slate-300 border border-slate-800"}`}>
+                                                        {lb}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <div className="overflow-x-auto max-h-72">
+                                            <table className="w-full text-left text-[11px] font-mono">
+                                                <thead className="bg-slate-950 text-slate-400 sticky top-0">
+                                                    <tr>
+                                                        <th className="p-2">標的</th>
+                                                        <th className="p-2">買點類型</th>
+                                                        <th className="p-2">進場日 / 進場價</th>
+                                                        <th className="p-2 text-right">初始停損</th>
+                                                        <th className="p-2">出場日 / 出場價</th>
+                                                        <th className="p-2 text-right">持有日</th>
+                                                        <th className="p-2 text-right">盤中最高浮盈</th>
+                                                        <th className="p-2 text-right">扣稅費淨損益</th>
+                                                        <th className="p-2">出場觸發原因</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-800/80">
+                                                    {filteredBtTrades.map((t, idx) => (
+                                                        <tr key={idx} className="hover:bg-slate-800/40">
+                                                            <td className="p-2 font-sans font-bold text-amber-200">{t.code} {t.name}</td>
+                                                            <td className="p-2 font-sans text-slate-300">{t.signalLabel}</td>
+                                                            <td className="p-2 text-slate-200">{t.entryDate} @ <b>{t.entryPrice}</b></td>
+                                                            <td className="p-2 text-right text-rose-300">-{t.stopPctUsed}%</td>
+                                                            <td className="p-2 text-slate-200">{t.exitDate} @ <b>{t.exitPrice}</b></td>
+                                                            <td className="p-2 text-right text-slate-400">{t.holdDays}天</td>
+                                                            <td className="p-2 text-right text-amber-300">+{t.maxFavorablePct}%</td>
+                                                            <td className={`p-2 text-right font-black ${t.netPct > 0 ? "text-rose-400" : "text-emerald-400"}`}>{fmtSign(t.netPct, 2)}</td>
+                                                            <td className="p-2 font-sans text-slate-300">{t.exitReason}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </section>
+                    )}
+
+                    {/* ==================== TAB 1.5: 🔍 盤後自動選股（連動大數據高勝率參數） ==================== */}
+                    {(activeTab === "screener" || activeTab === "all") && (
+                        <section className="space-y-4">
+                            <div className="bg-slate-900 border border-emerald-500/35 rounded-2xl p-4 space-y-3 shadow-xl text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                                    <div>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-sm md:text-base font-black text-emerald-300">🔍 盤後自動選股引擎（已連動大數據高勝率規則）</span>
+                                            <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-200 text-[10px] font-bold">
+                                                啟用規則：{strategyParams.name}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400 mt-0.5">每天 17:30 盤後一鍵掃描，自動套用「季線保護＋RSI防過熱＋ATR動態停損＋以損定量」，並附帶該股近半年迷你回測勝率快篩！</p>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <div className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-1.5">
+                                            <span className="text-slate-400">單筆上限</span>
+                                            <EditableNumberInput min={1} max={500} step="1" fallback={20} value={budgetWan} onChangeValue={val => setBudgetWan(val)} className="w-14 bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-1.5 py-0.5 text-right font-mono font-bold text-amber-300 focus:outline-none" />
+                                            <span className="text-slate-400">萬</span>
+                                        </div>
+                                        <button type="button" onClick={() => copyWithFeedback(buildDailyScreenerPlanText(), "daily_plan")} className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black transition">
+                                            {copiedKey === "daily_plan" ? "✅ 已複製劇本！" : "📋 複製明日交易劇本"}
+                                        </button>
+                                        <button type="button" onClick={() => setShowBrokerRules(v => !v)} className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 font-bold transition">
+                                            {showBrokerRules ? "✕ 收起券商條件" : "🛠️ 券商/XQ照抄表"}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {Object.entries(SCREENER_POOLS).map(([k, p]) => (
+                                            <button
+                                                key={k}
+                                                type="button"
+                                                onClick={() => setScreenerPool(k)}
+                                                className={`px-2.5 py-1.5 rounded-lg font-bold border transition ${screenerPool === k
+                                                        ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
+                                                        : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600"
+                                                    }`}
+                                            >
+                                                {p.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {!isBatchScanning ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const extra = screenerCustomCodes.trim() ? screenerCustomCodes.split(/[\s,，]+/).filter(Boolean) : [];
+                                                    runBatchScreener([...(SCREENER_POOLS[screenerPool]?.codes || []), ...extra]);
+                                                }}
+                                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black shadow-lg shadow-emerald-950/50 transition whitespace-nowrap"
+                                            >
+                                                🚀 開始盤後自動選股
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => { abortScanRef.current = true; }}
                                                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black transition whitespace-nowrap"
                                             >
                                                 ⏹ 停止掃描
