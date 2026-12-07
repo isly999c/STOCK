@@ -32,15 +32,20 @@ jobs:
         run: node scripts/update-broker-snapshot.mjs
         continue-on-error: true
 
-      - name: 提交並推送最新 market_snapshot.json 與 broker_snapshot.json
+      - name: 抓取全市場可轉債 (CB) 發行條款、最新轉換價與折溢價套利快照
+        run: node scripts/update-cb-snapshot.mjs
+        continue-on-error: true
+
+      - name: 提交並推送最新 market_snapshot.json、broker_snapshot.json 與 cb_snapshot.json
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add market_snapshot.json
           if [ -f broker_snapshot.json ]; then git add broker_snapshot.json; fi
+          if [ -f cb_snapshot.json ]; then git add cb_snapshot.json; fi
           if git diff --staged --quiet; then
             echo "盤後快照無變動，略過提交。"
           else
-            git commit -m "chore(data): 自動更新台股全市場與主力分點盤後快照 $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git commit -m "chore(data): 自動更新台股全市場、主力分點與可轉債盤後快照 $(date -u +'%Y-%m-%d %H:%M UTC')"
             git push
           fi
