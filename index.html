@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>台股籌碼監控與全市場量化雷達 v5.1（單檔攜帶版）</title>
+    <title>台股籌碼監控與全市場量化雷達 v5.3（主流突破＋可轉債套利版）</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com/3.4.17"></script>
     <!-- React 18 & ReactDOM -->
@@ -1985,12 +1985,110 @@ function fetchRealMacroData_() {
                 return result;
             };
 
+            // =========================================================================
+            // 全市場上市櫃可轉債 (CB) 官方快照讀取器（優先秒讀同源 ./cb_snapshot.json，並備援櫃買 OpenAPI）
+            // =========================================================================
+            let CB_SNAP_MEM = null;
+            let CB_SNAP_PROMISE = null;
+
+            const fetchConvertibleBondsSnapshot = async ({ forceRefresh = false } = {}) => {
+                const now = Date.now();
+                if (!forceRefresh && CB_SNAP_MEM && (now - (CB_SNAP_MEM._ts || 0) < 30 * 60 * 1000)) {
+                    return CB_SNAP_MEM;
+                }
+                if (!forceRefresh && CB_SNAP_PROMISE) return await CB_SNAP_PROMISE;
+
+                CB_SNAP_PROMISE = (async () => {
+                    const isHttpOrigin = typeof window !== "undefined" && /^https?:$/i.test(window.location?.protocol || "");
+                    if (isHttpOrigin) {
+                        const staticCb = await safeFetchJson(`./cb_snapshot.json?_t=${forceRefresh ? now : Math.floor(now / 300000)}`, 6000);
+                        if (staticCb && Array.isArray(staticCb.items) && staticCb.items.length >= 30) {
+                            CB_SNAP_MEM = { ...staticCb, _ts: now };
+                            return CB_SNAP_MEM;
+                        }
+                    }
+
+                    // 備援：若本機 file:// 開啟無法讀同源靜態檔，嘗試抓櫃買中心公開發行主檔合成基本條款
+                    const issArr = await fetchViaCorsProxies("https://www.tpex.org.tw/openapi/v1/bond_ISSBD5_data", 8500);
+                    if (Array.isArray(issArr) && issArr.length > 50) {
+                        const mktSnap = await fetchFullMarketSnapshot({ forceRefresh: false });
+                        const stkMap = new Map((mktSnap?.items || []).map(x => [String(x.code), x]));
+                        const todayIso = new Date().toISOString().slice(0, 10);
+                        const fmtIso = (s) => (/^\d{8}$/.test(String(s || "")) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : "");
+                        const items = [];
+                        for (const r of issArr) {
+                            const cbCode = String(r.BondCode || "").trim();
+                            const stockCode = String(r.IssuerCode || "").trim();
+                            const cbName = String(r.ShortName || cbCode).trim();
+                            if (!/^\d{5,6}$/.test(cbCode) || !/^[1-9]\d{3}$/.test(stockCode) || !cbCode.startsWith(stockCode)) continue;
+                            if (/E\d/i.test(cbName) || cbName.includes("私") || cbName.includes("交")) continue;
+                            const outAmt = parseNumClean(r.OutstandingAmount);
+                            const issAmt = parseNumClean(r.IssueAmount);
+                            const convPrice = parseNumClean(r["Conversion/ExchangePriceAtIssuance"]);
+                            const matDate = fmtIso(r.MaturityDate);
+                            if (!(outAmt > 0) || !(convPrice > 0) || (matDate && matDate < todayIso)) continue;
+                            const stk = stkMap.get(stockCode);
+                            const issueLots = Math.round(issAmt / 100000);
+                            const remainCbLots = Math.round(outAmt / 100000);
+                            const remainPct = issueLots > 0 ? Number(((remainCbLots / issueLots) * 100).toFixed(1)) : 100;
+                            const sharesPerCb = Number((100000 / convPrice).toFixed(4));
+                            const convStartDate = fmtIso(r["Conversion/ExchangePeriodStartDate"]);
+                            items.push({
+                                cbCode, cbName, stockCode,
+                                stockName: stk?.name || String(r.IssuerName || stockCode).trim(),
+                                stockMarket: stk?.market || "上市櫃",
+                                series: Number(r.SeriesNumber || 1),
+                                guaranteed: String(r.Guaranteed) === "1",
+                                issueDate: fmtIso(r.IssueDate),
+                                maturityDate: matDate,
+                                convStartDate,
+                                convEndDate: fmtIso(r["Conversion/ExchangePeriodEndDate"]) || matDate,
+                                inLockup: Boolean(convStartDate && todayIso < convStartDate),
+                                putDate: fmtIso(r.PutOptionDate),
+                                putPrice: parseNumClean(r.PutOptionPrice) || 100,
+                                underwriter: String(r.Underwriter || "").replace(/^\d+[A-Z]*/i, "").trim(),
+                                issueLots, remainCbLots, remainPct,
+                                convertedPct: Number(Math.max(0, 100 - remainPct).toFixed(1)),
+                                initConvPrice: Number(convPrice.toFixed(2)),
+                                convPrice: Number(convPrice.toFixed(2)),
+                                convResetDate: "",
+                                sharesPerCb,
+                                remainStockLots: Math.round((remainCbLots * sharesPerCb) / 1000),
+                                stockClose: stk?.close ?? null,
+                                stockChgPct: stk?.dayChgPct ?? 0,
+                                stockVolLots: stk?.volLots ?? 0,
+                                cbPrice: null, cbClose: null, cbRefPrice: null, cbChange: 0, cbVolLots: 0, hasTodayTrade: false,
+                                parity100: stk?.close ? Number(((stk.close / convPrice) * 100).toFixed(2)) : null,
+                                convValueTwd: stk?.close ? Math.round(sharesPerCb * stk.close) : null,
+                                cbCostTwd: null, premiumPct: null, spreadTwdPerCb: null, estFeeTaxTwd: null, netArbTwdPerCb: null, netArbPct: null
+                            });
+                        }
+                        CB_SNAP_MEM = {
+                            quoteDate: mktSnap?.tradeDate || todayIso,
+                            source: "櫃買中心 OpenAPI 即時備援（建議部署 cb_snapshot.json 以含完整每日 CB 收盤價與重設轉換價）",
+                            totalCount: items.length,
+                            discountCount: 0,
+                            actionableArbCount: 0,
+                            items,
+                            _ts: now
+                        };
+                        return CB_SNAP_MEM;
+                    }
+                    return { quoteDate: "", source: "", totalCount: 0, discountCount: 0, actionableArbCount: 0, items: [], error: "尚未載入 cb_snapshot.json 快照檔案" };
+                })();
+
+                const out = await CB_SNAP_PROMISE;
+                CB_SNAP_PROMISE = null;
+                return out;
+            };
+
             return {
                 safeNum, fmtNum, fmtSign, fmtInt, valColor, sleepMs,
                 roundTwTick, safeCopy, safeFetchJson, fetchFinMindJson, clearFinMindCache,
                 fetchStooqQuote, fetchYahooQuote, dateToQuarterLabel, computeIndicatorSeries,
                 registerStockNames, fetchFullMarketSnapshot,
-                getExternalBrokerLinks, fetchStockBrokerTop, fetchSingleBrokerHistory
+                getExternalBrokerLinks, fetchStockBrokerTop, fetchSingleBrokerHistory,
+                fetchConvertibleBondsSnapshot
             };
         })();
 
@@ -3667,6 +3765,155 @@ function fetchRealMacroData_() {
                 };
             };
 
+            // =========================================================================
+            // 9. 💎 可轉債 (CB) 溢折價註解、現股套利試算與最佳整張融券放空配比引擎
+            // =========================================================================
+            const computeCbArbitrageMetrics = (cb, overrideStockPrice = null, overrideCbPrice = null, feeTaxPct = 0.55) => {
+                if (!cb) return null;
+                const convPrice = safeNum(cb.convPrice, 0);
+                if (convPrice <= 0) return null;
+
+                const isSim = (overrideStockPrice !== null && overrideStockPrice !== "" && Number(overrideStockPrice) > 0) ||
+                    (overrideCbPrice !== null && overrideCbPrice !== "" && Number(overrideCbPrice) > 0);
+
+                const stockPrice = (overrideStockPrice !== null && overrideStockPrice !== "" && Number(overrideStockPrice) > 0)
+                    ? Number(overrideStockPrice)
+                    : (cb.stockClose !== null && cb.stockClose > 0 ? Number(cb.stockClose) : null);
+
+                const cbPrice = (overrideCbPrice !== null && overrideCbPrice !== "" && Number(overrideCbPrice) > 0)
+                    ? Number(overrideCbPrice)
+                    : (cb.cbPrice !== null && cb.cbPrice > 0 ? Number(cb.cbPrice) : null);
+
+                const sharesPerCb = Number((100000 / convPrice).toFixed(4));
+                const parity100 = stockPrice !== null ? Number(((stockPrice / convPrice) * 100).toFixed(2)) : null;
+                const convValueTwd = stockPrice !== null ? Math.round(sharesPerCb * stockPrice) : null;
+                const cbCostTwd = cbPrice !== null ? Math.round(cbPrice * 1000) : null;
+
+                const premiumPct = (cbPrice !== null && parity100 !== null && parity100 > 0)
+                    ? Number((((cbPrice - parity100) / parity100) * 100).toFixed(2))
+                    : null;
+
+                const spreadTwd = (convValueTwd !== null && cbCostTwd !== null) ? (convValueTwd - cbCostTwd) : null;
+                const effFeeRate = Math.max(0, safeNum(feeTaxPct, 0.55)) / 100;
+                // 摩擦成本：放空現股部分佔大頭 (0.3%證交稅+0.1425%手續費)，買CB手續費約 0.1%
+                const feeTaxTwd = (convValueTwd !== null && cbCostTwd !== null)
+                    ? Math.round(((convValueTwd + cbCostTwd) / 2) * effFeeRate)
+                    : null;
+                const netArbTwd = (spreadTwd !== null && feeTaxTwd !== null) ? (spreadTwd - feeTaxTwd) : null;
+                const netArbPct = (netArbTwd !== null && cbCostTwd > 0) ? Number(((netArbTwd / cbCostTwd) * 100).toFixed(2)) : null;
+
+                // 搜尋 1~35 張 CB 內，能最接近「整數張現股 (1,000股倍數)」的最佳融券/借券對沖配比
+                let bestCbLots = 1;
+                let bestShortLots = Math.max(1, Math.round((sharesPerCb * 1) / 1000));
+                let minRelErr = Infinity;
+                for (let m = 1; m <= 35; m++) {
+                    const totalShares = m * sharesPerCb;
+                    const k = Math.round(totalShares / 1000);
+                    if (k < 1) continue;
+                    const diffShares = Math.abs(totalShares - k * 1000);
+                    const relErr = diffShares / (k * 1000);
+                    if (relErr < minRelErr - 0.004) {
+                        minRelErr = relErr;
+                        bestCbLots = m;
+                        bestShortLots = k;
+                        if (diffShares <= 25) break; // 誤差小於 25 股已極度精準，取最小資金組數即可
+                    }
+                }
+                const hedgeExactShares = Math.round(bestCbLots * sharesPerCb);
+                const hedgeResidualShares = hedgeExactShares - bestShortLots * 1000;
+                const hedgeTotalCapitalTwd = cbCostTwd !== null ? Math.round(bestCbLots * cbCostTwd + bestShortLots * 1000 * (stockPrice || 0) * 0.9) : null; // 含 9 成融券保證金估算
+                const hedgeTotalNetProfitTwd = netArbTwd !== null ? Math.round(bestCbLots * netArbTwd) : null;
+
+                // 五級溢折價狀態與實戰套利可行性白話註解
+                let statusType = "NO_QUOTE";
+                let statusBadge = "⚪ 待報價";
+                let statusStyle = "bg-slate-800 text-slate-300 border-slate-600";
+                let canArbitrage = false;
+                let noteTitle = "";
+                let noteDetail = "";
+
+                if (premiumPct === null) {
+                    noteTitle = "尚無今日 CB 市場成交價，可於下方輸入預估 CB 價格進行模擬試算";
+                    noteDetail = `每 1 張 ${cb.cbName} 可換 ${sharesPerCb.toFixed(2)} 股 ${cb.stockName}（目前轉換價值 ${convValueTwd ? convValueTwd.toLocaleString() + " 元" : "-"}）。`;
+                } else if (premiumPct < 0) {
+                    if (netArbTwd > 250 && (!cb.inLockup || isSim) && (cb.hasTodayTrade || isSim)) {
+                        statusType = "ARB_READY";
+                        statusBadge = `💰 折價 ${fmtSign(premiumPct, 2)}（可鎖單套利！）`;
+                        statusStyle = "bg-emerald-500 text-slate-950 border-emerald-300";
+                        canArbitrage = true;
+                        noteTitle = `✅ 具備現股對沖套利空間！買債成本 (${cbCostTwd.toLocaleString()}元) ＜ 轉換價值 (${convValueTwd.toLocaleString()}元)`;
+                        noteDetail = `每張毛折價 +${spreadTwd.toLocaleString()} 元，扣除雙邊稅費 (${feeTaxTwd.toLocaleString()}元) 後單張實拿淨利約 +${netArbTwd.toLocaleString()} 元 (${fmtSign(netArbPct, 2)})！操作前請先確認券商該股「有融券／借券額度可空」且非停券期間，同步買進 CB 並放空現股鎖定價差，再向券商申請現券轉換償還空單。`;
+                    } else if (cb.inLockup && netArbTwd > 0) {
+                        statusType = "LOCKUP_DISCOUNT";
+                        statusBadge = `🔒 折價 ${fmtSign(premiumPct, 2)}（閉鎖期禁轉）`;
+                        statusStyle = "bg-amber-500/25 text-amber-200 border-amber-400";
+                        canArbitrage = false;
+                        noteTitle = `⚠️ 雖有折價 +${spreadTwd.toLocaleString()} 元/張，但目前處於「新發行閉鎖期」（${cb.convStartDate} 才開放轉換）！`;
+                        noteDetail = `在 ${cb.convStartDate} 解禁前無法將 CB 轉換為現股償還空單；若提早放空現股須自行承擔期間股東會／除權息強制回補與軋空風險，非無風險套利！`;
+                    } else if (!cb.hasTodayTrade && !isSim && netArbTwd > 0) {
+                        statusType = "ILLIQUID_DISCOUNT";
+                        statusBadge = `⚠️ 帳面折價 ${fmtSign(premiumPct, 2)}（今日0成交）`;
+                        statusStyle = "bg-orange-500/25 text-orange-200 border-orange-400";
+                        canArbitrage = false;
+                        noteTitle = `⚠️ 今日 CB 市場 0 成交（顯示價 ${cbPrice} 為前次參考價，實際委賣掛單可能已隨現股墊高）`;
+                        noteDetail = `請務必查看券商盤中 CB 五檔「委賣一價」是否仍低於理論平價 ${parity100} 元；唯有委賣價買得到且現股有券可空時才成立套利。`;
+                    } else {
+                        statusType = "TINY_DISCOUNT";
+                        statusBadge = `🟡 微幅折價 ${fmtSign(premiumPct, 2)}（未過稅費門檻）`;
+                        statusStyle = "bg-amber-500/20 text-amber-200 border-amber-500/50";
+                        canArbitrage = false;
+                        noteTitle = `微幅折價 +${spreadTwd.toLocaleString()} 元/張，尚不足覆蓋雙邊稅費摩擦（約 ${feeTaxTwd.toLocaleString()} 元），暫不建議套利`;
+                        noteDetail = `但因折價代表 CB 完全零溢價緊貼現股，若看好 ${cb.stockName} 後續上漲，「買進 CB 代替買現股」交易稅更省（CB 免收 0.3% 證交稅）！`;
+                    }
+                } else {
+                    // 溢價 (premiumPct >= 0)
+                    canArbitrage = false;
+                    if (premiumPct <= 8.5 && cbPrice <= 112) {
+                        statusType = "LOW_PREM_SWEET";
+                        statusBadge = `🛡️ 低溢價 ${fmtSign(premiumPct, 2)}（攻守兼備甜區）`;
+                        statusStyle = "bg-sky-500/25 text-sky-200 border-sky-400";
+                        noteTitle = `目前為溢價 ${fmtSign(premiumPct, 2)}（CB 較轉換價值貴 ${Math.abs(spreadTwd).toLocaleString()} 元），無買債空股套利空間`;
+                        noteDetail = `💡 波段亮點：CB 價格 (${cbPrice}元) 接近百元賣回保底價 (${cb.putPrice || 100}元) 且溢價率極低！下檔有債底保護抗跌、上檔現股若拉抬可同步跟漲，屬「進可攻、退可守」優質波段型 CB。`;
+                    } else {
+                        statusType = "PREMIUM";
+                        statusBadge = `📈 溢價 ${fmtSign(premiumPct, 2)}（無套利空間）`;
+                        statusStyle = "bg-slate-800 text-slate-300 border-slate-700";
+                        noteTitle = `目前為溢價 ${fmtSign(premiumPct, 2)}（買 1 張 CB 成本 ${cbCostTwd.toLocaleString()} 元 ＞ 轉換現股價值 ${convValueTwd.toLocaleString()} 元）`;
+                        noteDetail = `CB 市價已提前反映選擇權時間價值或看漲預期（貴了 ${Math.abs(spreadTwd).toLocaleString()} 元/張），不可做現股放空套利；須待未來現股大漲突破轉換價 (${convPrice}元) 且 CB 漲幅落後出現「負溢價（折價）」時才會浮現套利機會。`;
+                    }
+                }
+
+                return {
+                    isSim,
+                    stockPrice,
+                    cbPrice,
+                    convPrice,
+                    sharesPerCb,
+                    parity100,
+                    convValueTwd,
+                    cbCostTwd,
+                    premiumPct,
+                    spreadTwd,
+                    feeTaxTwd,
+                    netArbTwd,
+                    netArbPct,
+                    canArbitrage,
+                    statusType,
+                    statusBadge,
+                    statusStyle,
+                    noteTitle,
+                    noteDetail,
+                    hedgePlan: {
+                        cbLots: bestCbLots,
+                        shortStockLots: bestShortLots,
+                        exactShares: hedgeExactShares,
+                        residualShares: hedgeResidualShares,
+                        estTotalCapitalTwd: hedgeTotalCapitalTwd,
+                        estTotalNetProfitTwd: hedgeTotalNetProfitTwd
+                    }
+                };
+            };
+
             return {
                 computeAdaptiveStopPct,
                 computeMacroAllocation,
@@ -3684,7 +3931,8 @@ function fetchRealMacroData_() {
                 selectFullMarketCandidates,
                 analyzeRadarCandidate,
                 evaluateUnifiedQuantDecision,
-                analyzeBrokerMicrostructure
+                analyzeBrokerMicrostructure,
+                computeCbArbitrageMetrics
             };
         })();
 
@@ -3707,7 +3955,8 @@ function fetchRealMacroData_() {
             safeNum, fmtNum, fmtSign, fmtInt, valColor, sleepMs,
             roundTwTick, safeCopy, safeFetchJson, fetchFinMindJson, clearFinMindCache,
             fetchYahooQuote, dateToQuarterLabel, computeIndicatorSeries,
-            fetchFullMarketSnapshot, getExternalBrokerLinks, fetchStockBrokerTop, fetchSingleBrokerHistory
+            fetchFullMarketSnapshot, getExternalBrokerLinks, fetchStockBrokerTop, fetchSingleBrokerHistory,
+            fetchConvertibleBondsSnapshot
         } = window.TW_UTILS;
 
         const {
@@ -3715,7 +3964,7 @@ function fetchRealMacroData_() {
             evaluateFishBody, evaluateBuySignals, evaluateStock,
             runSingleStockBacktest, summarizeBacktestTrades, runParameterGridSearch,
             LEGACY_V49_PARAMS, summarizeHotSectors, selectFullMarketCandidates, analyzeRadarCandidate,
-            evaluateUnifiedQuantDecision, analyzeBrokerMicrostructure
+            evaluateUnifiedQuantDecision, analyzeBrokerMicrostructure, computeCbArbitrageMetrics
         } = window.TW_ENGINES;
 
         // 可自由退格清空、支援小數點與邊界自動校正的智慧數值輸入框（徹底解決無法刪除重填問題）
@@ -4823,6 +5072,605 @@ function fetchRealMacroData_() {
             );
         }
 
+        // 💎 個股專屬可轉債 (CB) 多期別切換選單、條款籌碼透視與現股套利試算面板
+        function StockCbPanel({ stockCode, stockName, liveStockClose, cbList, onOpenCbRadar }) {
+            const sortedCbs = useMemo(() => {
+                if (!Array.isArray(cbList)) return [];
+                return [...cbList].sort((a, b) => (a.series || 0) - (b.series || 0) || String(a.cbCode).localeCompare(String(b.cbCode)));
+            }, [cbList]);
+
+            const [selectedCbCode, setSelectedCbCode] = useState(() => sortedCbs[0]?.cbCode || "");
+            const [simStockPrice, setSimStockPrice] = useState("");
+            const [simCbPrice, setSimCbPrice] = useState("");
+            const [feeTaxPct, setFeeTaxPct] = useState(0.55);
+            const [showSimBox, setShowSimBox] = useState(false);
+
+            useEffect(() => {
+                if (sortedCbs.length > 0 && !sortedCbs.some(x => x.cbCode === selectedCbCode)) {
+                    // 預設優先選有折價套利空間或最新一期的 CB
+                    const arbHit = sortedCbs.find(x => x.premiumPct !== null && x.premiumPct < 0);
+                    setSelectedCbCode(arbHit ? arbHit.cbCode : sortedCbs[sortedCbs.length - 1].cbCode);
+                }
+                setSimStockPrice("");
+                setSimCbPrice("");
+            }, [stockCode, sortedCbs]);
+
+            if (sortedCbs.length === 0) {
+                return (
+                    <div className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-400">
+                            💎 <b>可轉債狀態：</b>【{stockCode} {stockName}】目前無流通掛牌中之國內轉換公司債。
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => onOpenCbRadar("")}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-bold text-[11px]"
+                        >
+                            💎 一鍵搜尋全市場可轉債套利機會 ↗
+                        </button>
+                    </div>
+                );
+            }
+
+            const activeCb = sortedCbs.find(x => x.cbCode === selectedCbCode) || sortedCbs[0];
+            const effStockPrice = simStockPrice !== "" && Number(simStockPrice) > 0
+                ? Number(simStockPrice)
+                : (liveStockClose > 0 ? liveStockClose : activeCb.stockClose);
+            const effCbPrice = simCbPrice !== "" && Number(simCbPrice) > 0 ? Number(simCbPrice) : null;
+
+            const metrics = computeCbArbitrageMetrics(
+                activeCb,
+                simStockPrice !== "" ? simStockPrice : effStockPrice,
+                effCbPrice,
+                feeTaxPct
+            );
+
+            return (
+                <div className={`p-4 rounded-2xl border-2 space-y-3 shadow-lg text-xs ${metrics?.canArbitrage ? "bg-emerald-950/25 border-emerald-400/75" : "bg-slate-950 border-cyan-500/45"}`}>
+                    {/* 頂部標題與可轉債期別選單 (1. 2. 3. 4...) */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-black text-cyan-300">
+                                💎 【{stockCode} {stockName}】發行可轉債透視與現股套利試算
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold text-[11px]">
+                                共 {sortedCbs.length} 檔流通中
+                            </span>
+                            {metrics && (
+                                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black border ${metrics.statusStyle}`}>
+                                    {metrics.statusBadge}
+                                </span>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setShowSimBox(v => !v)}
+                                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border ${showSimBox ? "bg-amber-500 text-slate-950 border-amber-300" : "bg-slate-900 text-amber-200 border-amber-500/40 hover:bg-amber-500/20"}`}
+                            >
+                                🧮 {showSimBox ? "收起模擬試算" : "自訂股價/CB價套利模擬"}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => onOpenCbRadar(stockCode)}
+                                className="px-2.5 py-1 rounded-lg bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-400/50 text-cyan-200 font-bold text-[11px]"
+                            >
+                                🌐 全市場 CB 套利雷達 ↗
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 期別切換選單按鈕列 (第 1 期、第 2 期、第 3 期、第 4 期...) */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-slate-400 font-bold mr-1">切換可轉債期別：</span>
+                        {sortedCbs.map(item => {
+                            const itemM = computeCbArbitrageMetrics(item, liveStockClose > 0 ? liveStockClose : item.stockClose, null, feeTaxPct);
+                            const isSel = item.cbCode === activeCb.cbCode;
+                            return (
+                                <button
+                                    key={item.cbCode}
+                                    type="button"
+                                    onClick={() => { setSelectedCbCode(item.cbCode); setSimCbPrice(""); }}
+                                    className={`px-3 py-1.5 rounded-xl font-bold transition border flex items-center gap-1.5 ${isSel
+                                        ? "bg-cyan-400 text-slate-950 border-cyan-200 shadow-md"
+                                        : "bg-slate-900 text-slate-200 border-slate-700 hover:border-cyan-400/60"
+                                    }`}
+                                >
+                                    <span>第 {item.series} 期｜{item.cbName} ({item.cbCode})</span>
+                                    {item.cbPrice !== null && (
+                                        <span className={`font-mono text-[10px] px-1.5 py-0.2 rounded ${isSel ? "bg-slate-950/20 text-slate-950" : itemM?.premiumPct < 0 ? "bg-emerald-500/25 text-emerald-300" : "bg-slate-800 text-slate-300"}`}>
+                                            {item.cbPrice}元 ({itemM?.premiumPct !== null ? fmtSign(itemM.premiumPct, 1) : "-"})
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {/* 互動式套利沙盤模擬器（可模擬未來股價大漲如台燿漲到 2000 元、CB 賣 115 元之套利空間） */}
+                    {showSimBox && (
+                        <div className="p-3 rounded-xl bg-slate-900 border border-amber-500/45 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-bold text-amber-300">🧪 互動式「假設股價 × CB市價」套利沙盤試算（空白代表採用最新真實收盤價）</span>
+                                {(simStockPrice !== "" || simCbPrice !== "") && (
+                                    <button
+                                        type="button"
+                                        onClick={() => { setSimStockPrice(""); setSimCbPrice(""); }}
+                                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-200 font-bold text-[11px]"
+                                    >
+                                        ↺ 還原真實市價
+                                    </button>
+                                )}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div>
+                                    <label className="text-slate-400 block mb-1 text-[11px]">假設現股股價 (元)｜目前真實 {effStockPrice ?? "-"}</label>
+                                    <input
+                                        type="number"
+                                        step="0.1"
+                                        value={simStockPrice}
+                                        onChange={e => setSimStockPrice(e.target.value)}
+                                        placeholder={`如輸入 ${Math.round((activeCb.convPrice || 100) * 1.2)}`}
+                                        className="w-full bg-slate-950 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-slate-400 block mb-1 text-[11px]">假設 CB 百元市價｜目前真實 {activeCb.cbPrice ?? "-"} (115=11.5萬/張)</label>
+                                    <input
+                                        type="number"
+                                        step="0.1"
+                                        value={simCbPrice}
+                                        onChange={e => setSimCbPrice(e.target.value)}
+                                        placeholder="如輸入 115"
+                                        className="w-full bg-slate-950 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-slate-400 block mb-1 text-[11px]">雙邊稅費摩擦估算 (%)｜含0.3%證交稅+手續費</label>
+                                    <EditableNumberInput
+                                        min={0}
+                                        max={3}
+                                        step="0.05"
+                                        fallback={0.55}
+                                        value={feeTaxPct}
+                                        onChangeValue={v => setFeeTaxPct(v)}
+                                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-amber-300 font-mono"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 八宮格官方核心條款、價格與剩餘轉換張數 */}
+                    {metrics && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
+                            <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                                <div className="text-slate-400 font-sans text-[10px]">① CB 市價（買進 1 張成本）</div>
+                                <div className="text-white font-black text-sm mt-0.5">
+                                    {metrics.cbPrice !== null ? `${fmtNum(metrics.cbPrice)} 元` : "今日無報價"}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                    {metrics.cbCostTwd !== null ? `每張 $${metrics.cbCostTwd.toLocaleString()}` : "-"}｜量 {activeCb.cbVolLots}張{!activeCb.hasTodayTrade ? " (參價)" : ""}
+                                </div>
+                            </div>
+
+                            <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                                <div className="text-slate-400 font-sans text-[10px]">② 現股價格 vs 最新轉換價</div>
+                                <div className="text-amber-300 font-black text-sm mt-0.5">
+                                    {metrics.stockPrice !== null ? fmtNum(metrics.stockPrice) : "-"} / <span className="text-cyan-300">{fmtNum(activeCb.convPrice)}元</span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-sans">
+                                    發行初價 {fmtNum(activeCb.initConvPrice)}元{activeCb.convResetDate ? ` (重設 ${activeCb.convResetDate})` : ""}
+                                </div>
+                            </div>
+
+                            <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                                <div className="text-slate-400 font-sans text-[10px]">③ 每張可換股數 & 理論轉換價值</div>
+                                <div className="text-sky-300 font-black text-sm mt-0.5">
+                                    {metrics.convValueTwd !== null ? `$${metrics.convValueTwd.toLocaleString()} 元` : "-"}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                    1張換 {metrics.sharesPerCb.toFixed(2)} 股 (平價 {metrics.parity100 ?? "-"})
+                                </div>
+                            </div>
+
+                            <div className={`p-2.5 rounded-xl border ${metrics.premiumPct !== null && metrics.premiumPct < 0 ? "bg-emerald-950/35 border-emerald-500/50" : "bg-slate-900 border-slate-800"}`}>
+                                <div className="text-slate-400 font-sans text-[10px]">④ 溢(折)價率 & 單張扣費淨空間</div>
+                                <div className={`font-black text-sm mt-0.5 ${metrics.premiumPct === null ? "text-slate-400" : metrics.premiumPct < 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                                    {metrics.premiumPct !== null ? `${metrics.premiumPct < 0 ? "折價 " : "溢價 "}${fmtSign(metrics.premiumPct, 2)}` : "-"}
+                                </div>
+                                <div className={`text-[10px] ${metrics.netArbTwd > 0 ? "text-emerald-300 font-bold" : "text-slate-400"}`}>
+                                    扣稅費淨差：{metrics.netArbTwd !== null ? `${fmtInt(metrics.netArbTwd)} 元/張` : "-"}
+                                </div>
+                            </div>
+
+                            <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                                <div className="text-slate-400 font-sans text-[10px]">⑤ 剩餘未轉換 CB 張數 / 發行張數</div>
+                                <div className="text-white font-bold mt-0.5">
+                                    {activeCb.remainCbLots.toLocaleString()} / {activeCb.issueLots.toLocaleString()} 張
+                                </div>
+                                <div className="text-[10px] text-amber-200 font-sans">
+                                    剩餘 {activeCb.remainPct}%（已轉換 {activeCb.convertedPct}%）
+                                </div>
+                            </div>
+
+                            <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                                <div className="text-slate-400 font-sans text-[10px]">⑥ 剩餘可轉換「現股總張數」</div>
+                                <div className="text-purple-300 font-black mt-0.5">
+                                    約 {activeCb.remainStockLots.toLocaleString()} 張現股
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-sans">
+                                    代表潛在全數轉換之現股籌碼量
+                                </div>
+                            </div>
+
+                            <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                                <div className="text-slate-400 font-sans text-[10px]">⑦ 發行日 ～ 到期日（賣回日）</div>
+                                <div className="text-slate-200 font-bold mt-0.5">
+                                    {activeCb.maturityDate || "-"} 到期
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-sans">
+                                    發行 {activeCb.issueDate}｜{activeCb.putDate ? `賣回 ${activeCb.putDate}@${activeCb.putPrice}` : "到期還本100"}
+                                </div>
+                            </div>
+
+                            <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                                <div className="text-slate-400 font-sans text-[10px]">⑧ 開放轉換期間 & 銀行擔保</div>
+                                <div className={`font-bold mt-0.5 font-sans ${activeCb.inLockup ? "text-amber-300" : "text-emerald-300"}`}>
+                                    {activeCb.inLockup ? `🔒 閉鎖至 ${activeCb.convStartDate}` : "✅ 已開放轉換現股"}
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-sans truncate">
+                                    {activeCb.guaranteed ? "🛡️ 銀行有擔保" : "📄 無擔保"}｜{activeCb.underwriter || "櫃買掛牌"}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 溢折價註解與現股對沖套利操作建議卡 */}
+                    {metrics && (
+                        <div className={`p-3 rounded-xl border space-y-1.5 ${metrics.canArbitrage ? "bg-emerald-950/40 border-emerald-500/60" : metrics.premiumPct !== null && metrics.premiumPct < 0 ? "bg-amber-950/30 border-amber-500/45" : "bg-slate-900/90 border-slate-800"}`}>
+                            <div className="font-black text-slate-100">{metrics.noteTitle}</div>
+                            <div className="text-[11px] text-slate-300 leading-relaxed">{metrics.noteDetail}</div>
+                            {metrics.premiumPct !== null && metrics.premiumPct < 0 && metrics.netArbTwd > 0 && (
+                                <div className="pt-1.5 mt-1.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-emerald-200">
+                                    <span>
+                                        📌 <b>整張融券對沖最佳湊單配比：</b>買進 <b>{metrics.hedgePlan.cbLots} 張 {activeCb.cbName}</b>（可換 {metrics.hedgePlan.exactShares.toLocaleString()} 股）＋ 融券/借券放空 <b>{metrics.hedgePlan.shortStockLots} 張 {activeCb.stockName}</b>（零股差額 {fmtInt(metrics.hedgePlan.residualShares)} 股）
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-black">
+                                        整組預估鎖定淨利：+${metrics.hedgePlan.estTotalNetProfitTwd?.toLocaleString()} 元
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        // 💎 全市場可轉債 (CB) 套利一鍵搜尋雷達分頁
+        function ConvertibleBondArbTab({ cbSnap, isLoadingCb, onReloadCb, onInspectStock, openBrokerModal, initialQuery = "" }) {
+            const [cbFilter, setCbFilter] = useState("ARB_ONLY"); // ARB_ONLY | ALL_DISCOUNT | LOW_PREM_SWEET | HIGH_VOL | ALL
+            const [searchKw, setSearchKw] = useState(initialQuery || "");
+            const [feeTaxPct, setFeeTaxPct] = useState(0.55);
+            const [expandedCbCode, setExpandedCbCode] = useState("");
+            const [showGuide, setShowGuide] = useState(false);
+
+            useEffect(() => {
+                if (initialQuery) {
+                    setSearchKw(initialQuery);
+                    setCbFilter("ALL");
+                }
+            }, [initialQuery]);
+
+            const evaluatedItems = useMemo(() => {
+                const list = Array.isArray(cbSnap?.items) ? cbSnap.items : [];
+                return list.map(cb => ({
+                    ...cb,
+                    arb: computeCbArbitrageMetrics(cb, null, null, feeTaxPct)
+                }));
+            }, [cbSnap, feeTaxPct]);
+
+            const counts = useMemo(() => {
+                const arbReady = evaluatedItems.filter(x => x.arb?.canArbitrage).length;
+                const allDisc = evaluatedItems.filter(x => x.arb?.premiumPct !== null && x.arb.premiumPct < 0).length;
+                const sweet = evaluatedItems.filter(x => x.arb?.statusType === "LOW_PREM_SWEET").length;
+                const hotVol = evaluatedItems.filter(x => x.cbVolLots >= 50).length;
+                return { total: evaluatedItems.length, arbReady, allDisc, sweet, hotVol };
+            }, [evaluatedItems]);
+
+            const displayList = useMemo(() => {
+                const kw = String(searchKw || "").trim().toUpperCase();
+                let arr = evaluatedItems.filter(x => {
+                    if (kw && !x.cbCode.includes(kw) && !x.stockCode.includes(kw) && !x.cbName.toUpperCase().includes(kw) && !x.stockName.toUpperCase().includes(kw)) {
+                        return false;
+                    }
+                    if (cbFilter === "ARB_ONLY") return Boolean(x.arb?.canArbitrage);
+                    if (cbFilter === "ALL_DISCOUNT") return x.arb?.premiumPct !== null && x.arb.premiumPct < 0;
+                    if (cbFilter === "LOW_PREM_SWEET") return x.arb?.statusType === "LOW_PREM_SWEET";
+                    if (cbFilter === "HIGH_VOL") return x.cbVolLots >= 50;
+                    return true;
+                });
+
+                arr.sort((a, b) => {
+                    if (cbFilter === "HIGH_VOL") return (b.cbVolLots || 0) - (a.cbVolLots || 0);
+                    const pa = a.arb?.premiumPct !== null && a.arb?.premiumPct !== undefined ? a.arb.premiumPct : 9999;
+                    const pb = b.arb?.premiumPct !== null && b.arb?.premiumPct !== undefined ? b.arb.premiumPct : 9999;
+                    return pa - pb;
+                });
+                return arr;
+            }, [evaluatedItems, cbFilter, searchKw]);
+
+            return (
+                <section className="space-y-4 text-xs">
+                    <div className="bg-slate-900 border-2 border-cyan-500/50 rounded-2xl p-4 space-y-3.5 shadow-xl">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                            <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <h2 className="text-base font-black text-cyan-300">💎 全市場可轉債 (CB) 折價套利一鍵雷達</h2>
+                                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-bold text-[11px]">
+                                        實戰可鎖單套利 {counts.arbReady} 檔 ／ 全部折價 {counts.allDisc} 檔（全市場流通 {counts.total} 檔）
+                                    </span>
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-0.5 font-mono">
+                                    行情日期：{cbSnap?.quoteDate || "最新"} ｜ 轉換價重設月報：{cbSnap?.mopsConvReportYm || "最新"} ｜ 來源：{cbSnap?.source || "櫃買中心 TPEx ＋ 公開資訊觀測站"}
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowGuide(v => !v)}
+                                    className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold"
+                                >
+                                    📘 {showGuide ? "收起套利教學" : "可轉債 × 現股套利教學與風控"}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => onReloadCb(true)}
+                                    disabled={isLoadingCb}
+                                    className="px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black"
+                                >
+                                    {isLoadingCb ? "⏳ 掃描中..." : "⚡ 重新掃描全市場 CB"}
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 可展開之可轉債無風險／低風險套利標準兩步驟教學卡 */}
+                        {showGuide && (
+                            <div className="p-3.5 rounded-xl bg-slate-950 border border-amber-500/45 space-y-2 text-[11px] leading-relaxed">
+                                <div className="font-black text-amber-300 text-xs">📘 可轉債「買債 ＋ 放空現股」鎖單套利標準 SOP 與台股三大實戰風控</div>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-slate-200">
+                                    <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                                        <div className="font-bold text-emerald-300">1️⃣ 發現折價空間（CB 市價 ＜ 理論轉換價值）</div>
+                                        <p>當現股大漲超過轉換價後，若可轉債漲幅落後現股，會出現「負溢價（折價）」。例如：假設台燿漲至 2,000 元，1 張台燿六可換 60.39 股，理論轉換價值 ＝ 60.39 × 2,000 ＝ <b>120,780 元</b>；若市場上台燿六只賣 115 元（每張 <b>115,000 元</b>），中間即出現 <b>+5,780 元</b> 的毛折價空間。</p>
+                                    </div>
+                                    <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                                        <div className="font-bold text-sky-300">2️⃣ 同步買債 ＋ 融券/借券放空現股鎖住價差</div>
+                                        <p>在市場買進 CB，<b>同一時間</b>透過融券或借券放空等量現股（台股融券須以 1,000 股整張為單位，本系統已自動為您算出「買 M 張 CB 配空 K 張現股」最佳整張湊單比！），隨即向券商申請「可轉債轉換現股（現券償還空單）」，無論後續股價漲跌皆鎖住價差！</p>
+                                    </div>
+                                </div>
+                                <div className="px-3 py-1.5 rounded-lg bg-rose-950/40 border border-rose-500/40 text-rose-200">
+                                    🚨 <b>出手順序鐵律：</b>① 先確認該 CB <b>已過 3 個月閉鎖期</b>（系統標示「✅ 已開放轉換」）➔ ② 先確認現股<b>有融券餘額／借券券源可空</b>且近期無股東會／除權息強制回補停券日 ➔ ③ 盯緊盤中 CB「委賣一價」與現股「委買一價」同步成交，絕不單腳裸奔！
+                                </div>
+                            </div>
+                        )}
+
+                        {/* 篩選器、關鍵字搜尋與雙邊稅費率設定 */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {[
+                                    { k: "ARB_ONLY", lb: `💰 實戰可套利 (${counts.arbReady})` },
+                                    { k: "ALL_DISCOUNT", lb: `📉 全部折價 CB (${counts.allDisc})` },
+                                    { k: "LOW_PREM_SWEET", lb: `🛡️ 低溢價債底甜區 (${counts.sweet})` },
+                                    { k: "HIGH_VOL", lb: `🔥 熱門大量≥50張 (${counts.hotVol})` },
+                                    { k: "ALL", lb: `🌐 全部流通 CB (${counts.total})` }
+                                ].map(f => (
+                                    <button
+                                        key={f.k}
+                                        type="button"
+                                        onClick={() => setCbFilter(f.k)}
+                                        className={`px-3 py-1.5 rounded-xl font-bold transition ${cbFilter === f.k
+                                            ? "bg-cyan-400 text-slate-950 shadow-md"
+                                            : "bg-slate-950 text-slate-300 border border-slate-800 hover:border-cyan-400/50"
+                                        }`}
+                                    >
+                                        {f.lb}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1">
+                                    <span className="text-slate-400">稅費摩擦</span>
+                                    <EditableNumberInput
+                                        min={0}
+                                        max={3}
+                                        step="0.05"
+                                        fallback={0.55}
+                                        value={feeTaxPct}
+                                        onChangeValue={v => setFeeTaxPct(v)}
+                                        className="w-12 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-right font-mono text-amber-300 focus:outline-none"
+                                    />
+                                    <span className="text-slate-400">%</span>
+                                </div>
+                                <input
+                                    value={searchKw}
+                                    onChange={e => setSearchKw(e.target.value)}
+                                    placeholder="搜尋股號 / 股名 / CB代號 (如 6274 台燿)"
+                                    className="w-60 bg-slate-950 border border-cyan-500/40 rounded-xl px-3 py-1.5 text-white focus:outline-none focus:border-cyan-300"
+                                />
+                                {searchKw && (
+                                    <button type="button" onClick={() => setSearchKw("")} className="px-2 py-1 rounded bg-slate-800 text-slate-300">清除</button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* 全市場可轉債套利與條款總表 */}
+                        <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
+                            <div className="overflow-x-auto max-h-[68vh]">
+                                <table className="w-full text-left text-[11px] font-mono">
+                                    <thead className="bg-slate-900 text-slate-300 sticky top-0 z-10 border-b border-slate-800">
+                                        <tr>
+                                            <th className="p-2.5 font-sans">CB代號 / 名稱</th>
+                                            <th className="p-2.5 font-sans">標的現股</th>
+                                            <th className="p-2.5 text-right">CB市價(量)</th>
+                                            <th className="p-2.5 text-right">現股價 / 轉換價</th>
+                                            <th className="p-2.5 text-right">理論價值(百元)</th>
+                                            <th className="p-2.5 text-right">溢(折)價率</th>
+                                            <th className="p-2.5 text-right">扣費單張淨利</th>
+                                            <th className="p-2.5 text-right">剩餘CB / 換股張數</th>
+                                            <th className="p-2.5 font-sans">轉換狀態 / 到期日</th>
+                                            <th className="p-2.5 text-center font-sans">套利與籌碼</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-800/70">
+                                        {displayList.map(item => {
+                                            const m = item.arb;
+                                            const isExp = expandedCbCode === item.cbCode;
+                                            return (
+                                                <React.Fragment key={item.cbCode}>
+                                                    <tr className={`${m?.canArbitrage ? "bg-emerald-950/20 hover:bg-emerald-950/35" : "hover:bg-slate-900/80"} transition`}>
+                                                        <td className="p-2.5 font-sans">
+                                                            <div className="font-black text-cyan-300">{item.cbCode} {item.cbName}</div>
+                                                            <div className="text-[10px] text-slate-400">
+                                                                第{item.series}期・{item.guaranteed ? "🛡️有擔保" : "無擔保"}
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-2.5 font-sans">
+                                                            <div className="font-bold text-amber-200">{item.stockCode} {item.stockName}</div>
+                                                            <div className={`text-[10px] font-mono ${valColor(item.stockChgPct)}`}>
+                                                                {item.stockMarket} {fmtSign(item.stockChgPct, 2)}
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-2.5 text-right">
+                                                            <div className="text-white font-black">{m?.cbPrice !== null ? fmtNum(m.cbPrice) : "-"}</div>
+                                                            <div className={`text-[10px] ${item.cbVolLots > 0 ? "text-amber-200" : "text-slate-500"}`}>
+                                                                {item.cbVolLots > 0 ? `量 ${item.cbVolLots}張` : "0成交(參價)"}
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-2.5 text-right">
+                                                            <div className="text-white font-bold">{item.stockClose !== null ? fmtNum(item.stockClose) : "-"}</div>
+                                                            <div className="text-[10px] text-cyan-300">轉 {fmtNum(item.convPrice)}</div>
+                                                        </td>
+                                                        <td className="p-2.5 text-right">
+                                                            <div className="text-sky-300 font-bold">{m?.parity100 !== null ? fmtNum(m.parity100) : "-"}</div>
+                                                            <div className="text-[10px] text-slate-400">{m?.convValueTwd ? `$${m.convValueTwd.toLocaleString()}` : "-"}</div>
+                                                        </td>
+                                                        <td className="p-2.5 text-right">
+                                                            {m?.premiumPct !== null ? (
+                                                                <span className={`px-2 py-0.5 rounded-full font-black text-[11px] ${m.premiumPct < 0 ? "bg-emerald-500/25 text-emerald-300 border border-emerald-400/50" : m.premiumPct <= 8.5 ? "bg-sky-500/20 text-sky-200" : "text-slate-300"}`}>
+                                                                    {fmtSign(m.premiumPct, 2)}
+                                                                </span>
+                                                            ) : "-"}
+                                                        </td>
+                                                        <td className={`p-2.5 text-right font-black ${m?.netArbTwd > 0 ? "text-emerald-300" : "text-slate-500"}`}>
+                                                            {m?.netArbTwd !== null ? `${fmtInt(m.netArbTwd)}元` : "-"}
+                                                            {m?.netArbPct !== null && m.netArbTwd > 0 && (
+                                                                <div className="text-[10px] text-emerald-400">({fmtSign(m.netArbPct, 2)})</div>
+                                                            )}
+                                                        </td>
+                                                        <td className="p-2.5 text-right">
+                                                            <div className="text-slate-200">{item.remainCbLots.toLocaleString()}張 ({item.remainPct}%)</div>
+                                                            <div className="text-[10px] text-purple-300">換現股 {item.remainStockLots.toLocaleString()}張</div>
+                                                        </td>
+                                                        <td className="p-2.5 font-sans">
+                                                            <div className={`font-bold text-[10px] ${item.inLockup ? "text-amber-300" : m?.canArbitrage ? "text-emerald-300" : "text-slate-300"}`}>
+                                                                {item.inLockup ? `🔒 閉鎖至 ${item.convStartDate}` : "✅ 可申請轉換"}
+                                                            </div>
+                                                            <div className="text-[10px] text-slate-400 font-mono">到期 {item.maturityDate}</div>
+                                                        </td>
+                                                        <td className="p-2.5 text-center font-sans">
+                                                            <div className="flex items-center justify-center gap-1">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setExpandedCbCode(isExp ? "" : item.cbCode)}
+                                                                    className={`px-2 py-1 rounded-lg font-bold text-[10px] border ${isExp ? "bg-amber-500 text-slate-950 border-amber-300" : "bg-slate-900 hover:bg-cyan-950 text-cyan-200 border-cyan-500/40"}`}
+                                                                >
+                                                                    🧮 {isExp ? "收起" : "套利配方"}
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => onInspectStock(item.stockCode)}
+                                                                    className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-200 font-bold text-[10px]"
+                                                                    title="前往個股魚身與多期可轉債面板"
+                                                                >
+                                                                    🎯 現股
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openBrokerModal(item.stockCode, item.stockName)}
+                                                                    className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-bold text-[10px]"
+                                                                    title="查看現股前 15 大主力分點"
+                                                                >
+                                                                    🏦 分點
+                                                                </button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                    {isExp && m && (
+                                                        <tr className="bg-slate-900/95">
+                                                            <td colSpan="10" className="p-3.5 border-y border-cyan-500/40 font-sans">
+                                                                <div className="space-y-2">
+                                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                        <span className="font-black text-cyan-300 text-xs">
+                                                                            🧮 【{item.cbCode} {item.cbName} × {item.stockCode} {item.stockName}】對沖套利明細與條款註解
+                                                                        </span>
+                                                                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black border ${m.statusStyle}`}>
+                                                                            {m.statusBadge}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div className="text-slate-100 font-bold">{m.noteTitle}</div>
+                                                                    <div className="text-slate-300 text-[11px] leading-relaxed">{m.noteDetail}</div>
+                                                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1 font-mono text-[11px]">
+                                                                        <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                                                                            <div className="text-slate-400 font-sans text-[10px]">單張轉換數學驗算</div>
+                                                                            <div className="text-white mt-0.5">
+                                                                                {m.sharesPerCb.toFixed(3)} 股 × {m.stockPrice} 元 ＝ <b className="text-sky-300">${m.convValueTwd?.toLocaleString()} 元</b>
+                                                                            </div>
+                                                                            <div className="text-slate-400 text-[10px]">買 1 張 CB 成本：${m.cbCostTwd?.toLocaleString()} 元（毛差 {fmtInt(m.spreadTwd)} 元）</div>
+                                                                        </div>
+                                                                        <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                                                                            <div className="text-slate-400 font-sans text-[10px]">最佳整張融券放空湊單比</div>
+                                                                            <div className="text-amber-300 font-bold mt-0.5">
+                                                                                買 {m.hedgePlan.cbLots} 張 CB ＋ 空 {m.hedgePlan.shortStockLots} 張現股
+                                                                            </div>
+                                                                            <div className="text-slate-400 text-[10px]">
+                                                                                共換 {m.hedgePlan.exactShares.toLocaleString()} 股（零股差 {fmtInt(m.hedgePlan.residualShares)} 股）
+                                                                            </div>
+                                                                        </div>
+                                                                        <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                                                                            <div className="text-slate-400 font-sans text-[10px]">整組預估需求資金(含9成融券保) / 扣費總淨利</div>
+                                                                            <div className={`font-black mt-0.5 ${m.hedgePlan.estTotalNetProfitTwd > 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                                                                                淨利 {fmtInt(m.hedgePlan.estTotalNetProfitTwd)} 元（總資金約 ${Math.round((m.hedgePlan.estTotalCapitalTwd || 0) / 10000)} 萬）
+                                                                            </div>
+                                                                            <div className="text-slate-400 text-[10px] font-sans">
+                                                                                賣回日：{item.putDate ? `${item.putDate} @ ${item.putPrice}元` : "無提前賣回"}｜承銷：{item.underwriter || "-"}
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                </React.Fragment>
+                                            );
+                                        })}
+                                        {displayList.length === 0 && (
+                                            <tr>
+                                                <td colSpan="10" className="p-8 text-center text-slate-400 font-sans">
+                                                    目前此篩選條件下無符合之可轉債，可點上方「📉 全部折價 CB」或「🌐 全部流通 CB」檢視全市場標的。
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            );
+        }
+
         function App() {
             const [accounts, setAccounts] = useState(() => { try { const r = JSON.parse(localStorage.getItem(K_ACCS)); return Array.isArray(r) && r.length ? r : DEFAULT_ACCOUNTS; } catch { return DEFAULT_ACCOUNTS; } });
             const [stocks, setStocks] = useState(() => { try { const r = JSON.parse(localStorage.getItem(K_STOCKS)); return Array.isArray(r) && r.length ? r.map(normalizeStock) : INITIAL_STOCKS; } catch { return INITIAL_STOCKS; } });
@@ -4922,6 +5770,11 @@ function fetchRealMacroData_() {
             const [radarResults, setRadarResults] = useState([]);
             const abortRadarRef = useRef(false);
 
+            // 💎 全市場可轉債 (CB) 官方條款、流通餘額與折價套利雷達狀態
+            const [cbSnap, setCbSnap] = useState(null);
+            const [isLoadingCb, setIsLoadingCb] = useState(false);
+            const [cbSearchSeed, setCbSearchSeed] = useState("");
+
             const [globalNews] = useState([
                 { title: "Google 財經即時：美股、費半、美債 10Y 殖利率與台積電 ADR", pubDate: "即時", link: "https://news.google.com/search?q=%E7%BE%8E%E8%82%A1+%E8%B2%BB%E5%8D%8A+%E7%BE%8E%E5%82%B5&hl=zh-TW&gl=TW&ceid=TW:zh-Hant" },
                 { title: "鉅亨網國際股：美股收盤與 Fed 利率政策焦點", pubDate: "鉅亨網", link: "https://news.cnyes.com/news/cat/us_stock" }
@@ -4955,6 +5808,45 @@ function fetchRealMacroData_() {
 
             const copyWithFeedback = (txt, key) => { safeCopy(txt); setCopiedKey(key); setTimeout(() => setCopiedKey(""), 2000); };
             const getAccName = (id) => accounts.find(a => a.id === id)?.name || accounts[0]?.name || "預設帳戶";
+
+            // 💎 載入全市場可轉債快照（優先同源 cb_snapshot.json 0.1 秒秒讀，備援櫃買 OpenAPI）
+            const loadCbData = async (force = false) => {
+                if (isLoadingCb) return;
+                setIsLoadingCb(true);
+                try {
+                    const snap = await fetchConvertibleBondsSnapshot({ forceRefresh: Boolean(force), cloudUrl });
+                    if (snap && Array.isArray(snap.items)) {
+                        setCbSnap(snap);
+                        if (force) {
+                            setBannerMsg(`✅ 已刷新全市場可轉債數據：共 ${snap.totalCount || snap.items.length} 檔流通 CB，其中 ${snap.discountCount || 0} 檔折價、${snap.actionableArbCount || 0} 檔具實戰套利空間！`);
+                        }
+                    }
+                } catch (err) {
+                    if (force) setBannerMsg(`⚠️ 載入可轉債資料失敗：${err?.message || "請稍後再試"}`);
+                } finally {
+                    setIsLoadingCb(false);
+                }
+            };
+
+            useEffect(() => {
+                loadCbData(false);
+            }, []);
+
+            const cbByStockMap = useMemo(() => {
+                const map = new Map();
+                const list = Array.isArray(cbSnap?.items) ? cbSnap.items : [];
+                for (const item of list) {
+                    if (!item?.stockCode) continue;
+                    if (!map.has(item.stockCode)) map.set(item.stockCode, []);
+                    map.get(item.stockCode).push(item);
+                }
+                return map;
+            }, [cbSnap]);
+
+            const openCbRadarForStock = (code = "") => {
+                setCbSearchSeed(String(code || "").trim().toUpperCase());
+                setActiveTab("cb_arb");
+            };
 
             // 當策略參數或倉位權重調整時，若已有快取回測資料集，毫秒級即時重算回測結果（免重打 API！）
             useEffect(() => {
@@ -6419,12 +7311,12 @@ function fetchRealMacroData_() {
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                                 <div className="flex items-center gap-2">
-                                    <span className="px-2 py-0.5 bg-rose-500/20 border border-rose-500/40 text-rose-300 rounded text-xs font-black">v5.1 全市場主流突破雷達版</span>
+                                    <span className="px-2 py-0.5 bg-rose-500/20 border border-rose-500/40 text-rose-300 rounded text-xs font-black">v5.3 全市場主流突破＋可轉債套利版</span>
                                     <h1 className="text-lg md:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-rose-400 via-amber-200 to-emerald-400">
                                         台股籌碼監控與全市場量化雷達
                                     </h1>
                                 </div>
-                                <p className="text-xs text-slate-400 mt-0.5">🔥 全市場 1,800 檔主流與剛突破雷達 ＋ 📈 歷史大數據回測 ＋ 🔬 36組網格尋優 ＋ 🐟 魚身 100 分診斷</p>
+                                <p className="text-xs text-slate-400 mt-0.5">🔥 全市場 1,800 檔主流與剛突破 ＋ 💎 385 檔可轉債折價套利雷達 ＋ 📈 歷史大數據回測 ＋ 🧠 三合一量化指揮官</p>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                                 <form onSubmit={handleLookup} className="flex items-center gap-1">
@@ -6439,6 +7331,14 @@ function fetchRealMacroData_() {
                                         title="查詢輸入股號（或當前選中個股）之前 15 大主力分點與單一分點歷史明細"
                                     >
                                         🏦 查分點
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => openCbRadarForStock(lookupCode || "")}
+                                        className="px-2.5 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-200 font-bold rounded-lg text-xs"
+                                        title="一鍵搜尋全市場可轉債折價套利空間（或篩選上方輸入之個股可轉債）"
+                                    >
+                                        💎 查CB套利
                                     </button>
                                 </form>
                                 <button onClick={handleSyncAll} disabled={isSyncingAll} className="px-3 py-1.5 bg-blue-600/30 hover:bg-blue-600/50 border border-blue-500/50 text-blue-200 rounded-lg text-xs font-bold">
@@ -6489,13 +7389,23 @@ function fetchRealMacroData_() {
                                         >
                                             📈
                                         </button>
+                                        {cbByStockMap.has(l.code) && (
+                                            <button
+                                                type="button"
+                                                onClick={() => openCbRadarForStock(l.code)}
+                                                className="px-1.5 py-1 bg-cyan-950/80 hover:bg-cyan-600/40 text-cyan-200 border-l border-slate-800 font-bold transition"
+                                                title={`${l.code} ${l.name} 有發行 ${cbByStockMap.get(l.code).length} 檔流通可轉債（點此查看條款與套利）`}
+                                            >
+                                                💎{cbByStockMap.get(l.code).length}
+                                            </button>
+                                        )}
                                     </div>
                                 ))}
                             </div>
                         </div>
 
-                        {/* 帳號總覽摘要 */}
-                        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 pt-2 border-t border-slate-800 text-xs">
+                        {/* 帳號總覽摘要（含總本金直接修改框） */}
+                        <div className="grid grid-cols-2 md:grid-cols-6 gap-2 pt-2 border-t border-slate-800 text-xs">
                             <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800">
                                 <div className="text-slate-400">檢視帳戶</div>
                                 <select value={activeAccId} onChange={e => setActiveAccId(e.target.value)} className="mt-0.5 w-full bg-transparent text-amber-300 font-bold focus:outline-none">
@@ -6503,8 +7413,25 @@ function fetchRealMacroData_() {
                                     {accounts.map(a => <option key={a.id} value={a.id} className="bg-slate-900">{a.name}</option>)}
                                 </select>
                             </div>
+                            <div className="p-2.5 bg-slate-950 rounded-xl border border-amber-500/45" title="直接點擊數字即可修改規劃投入總本金（萬元），全系統倉位建議與持股水位會即時連動重算">
+                                <div className="text-amber-300 font-bold flex items-center justify-between">
+                                    <span>💰 規劃總本金</span>
+                                    <span className="text-[10px] text-slate-400 font-normal">點此修改</span>
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1">
+                                    <EditableNumberInput
+                                        min={10}
+                                        step="10"
+                                        fallback={200}
+                                        value={totalCapitalWan}
+                                        onChangeValue={val => setTotalCapitalWan(val)}
+                                        className="w-20 bg-slate-900 border border-amber-500/50 focus:border-amber-300 rounded px-1.5 py-0.5 text-right font-mono font-black text-amber-300 focus:outline-none"
+                                    />
+                                    <span className="text-slate-300 font-bold">萬元</span>
+                                </div>
+                            </div>
                             <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800">
-                                <div className="text-slate-400">投入成本</div>
+                                <div className="text-slate-400">庫存投入成本</div>
                                 <div className="font-mono font-bold text-slate-200 mt-0.5">${accSummary.cost.toLocaleString()}</div>
                             </div>
                             <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800">
@@ -6531,6 +7458,7 @@ function fetchRealMacroData_() {
                         <div className="flex flex-wrap items-center gap-1.5">
                             {[
                                 { id: "radar", label: "🔥 全市場主流與剛突破", badge: radarStats.freshCount > 0 ? `${radarStats.freshCount}突破` : "1800檔" },
+                                { id: "cb_arb", label: "💎 可轉債套利", badge: cbSnap?.actionableArbCount > 0 ? `${cbSnap.actionableArbCount}套利` : (cbSnap?.totalCount ? `${cbSnap.totalCount}檔` : "CB") },
                                 { id: "backtest", label: "📈 大數據回測提高勝率", badge: btResult ? `${btResult.winRate}%` : "" },
                                 { id: "screener", label: "🔍 核心龍頭池選股", badge: screenerStats.buyCount > 0 ? `${screenerStats.buyCount}好球` : "" },
                                 { id: "macro", label: "🌐 總經與盤前" },
@@ -6542,7 +7470,7 @@ function fetchRealMacroData_() {
                             ].map(t => (
                                 <button key={t.id} onClick={() => setActiveTab(t.id)} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${activeTab === t.id ? "bg-amber-500 text-slate-950 shadow-lg" : "bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800"}`}>
                                     <span>{t.label}</span>
-                                    {t.badge && <span className={`px-1.5 rounded-full text-[10px] ${t.id === "radar" ? "bg-rose-600 text-white" : t.id === "backtest" ? "bg-purple-600 text-white" : t.id === "screener" ? "bg-emerald-600 text-white" : "bg-rose-600 text-white"}`}>{t.badge}</span>}
+                                    {t.badge && <span className={`px-1.5 rounded-full text-[10px] ${t.id === "radar" ? "bg-rose-600 text-white" : t.id === "cb_arb" ? "bg-cyan-600 text-white" : t.id === "backtest" ? "bg-purple-600 text-white" : t.id === "screener" ? "bg-emerald-600 text-white" : "bg-rose-600 text-white"}`}>{t.badge}</span>}
                                     {t.dot && <span className="px-1.5 rounded-full text-[10px] bg-amber-500/25 text-amber-300 border border-amber-400/50 animate-pulse">● 未備份</span>}
                                 </button>
                             ))}
@@ -6940,6 +7868,20 @@ function fetchRealMacroData_() {
                                                         </span>
                                                         <span className="font-mono font-black text-base text-amber-200">{r.code}</span>
                                                         <span className="font-black text-base text-white">{r.name}</span>
+                                                        {cbByStockMap.has(r.code) && (() => {
+                                                            const cbs = cbByStockMap.get(r.code) || [];
+                                                            const hasDisc = cbs.some(c => c.premiumPct !== null && c.premiumPct < 0);
+                                                            return (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openCbRadarForStock(r.code)}
+                                                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black border transition ${hasDisc ? "bg-emerald-500 text-slate-950 border-emerald-300 animate-pulse" : "bg-cyan-500/20 text-cyan-200 border-cyan-400/50 hover:bg-cyan-500/35"}`}
+                                                                    title={`此股發行 ${cbs.length} 檔流通可轉債（點擊檢視條款與折溢價套利空間）`}
+                                                                >
+                                                                    {hasDisc ? `💰 CB折價(${cbs.length})` : `💎 有CB×${cbs.length}`}
+                                                                </button>
+                                                            );
+                                                        })()}
                                                         <span className="px-2 py-0.5 rounded-full bg-slate-950 border border-amber-500/40 font-mono text-[11px] font-black text-amber-300">
                                                             強度 {r.radarScore}分
                                                         </span>
@@ -7077,6 +8019,18 @@ function fetchRealMacroData_() {
                                 </div>
                             )}
                         </section>
+                    )}
+
+                    {/* ==================== TAB CB: 💎 全市場可轉債 (CB) 折價套利一鍵搜尋雷達 ==================== */}
+                    {(activeTab === "cb_arb" || activeTab === "all") && (
+                        <ConvertibleBondArbTab
+                            cbSnap={cbSnap}
+                            isLoadingCb={isLoadingCb}
+                            onReloadCb={loadCbData}
+                            onInspectStock={(c) => { setLookupCode(c); runQuickLookup(c); }}
+                            openBrokerModal={openBrokerModal}
+                            initialQuery={cbSearchSeed}
+                        />
                     )}
 
                     {/* ==================== TAB 0: 📈 大數據歷史回測與勝率尋優實驗室 ==================== */}
@@ -8050,7 +9004,20 @@ function fetchRealMacroData_() {
                                             {filteredStocks.map(s => (
                                                 <tr key={s.id} onClick={() => { setSelectedId(s.id); setInspectLookup(false); if (activeTab === "portfolio") setActiveTab("diagnosis"); }} className="hover:bg-slate-800/50 cursor-pointer">
                                                     <td className="p-3 font-bold">
-                                                        <span className="text-amber-200 font-mono mr-1">{s.code}</span>{s.name}
+                                                        <div className="flex flex-wrap items-center gap-1">
+                                                            <span className="text-amber-200 font-mono">{s.code}</span>
+                                                            <span>{s.name}</span>
+                                                            {cbByStockMap.has(s.code) && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(ev) => { ev.stopPropagation(); openCbRadarForStock(s.code); }}
+                                                                    className="px-1.5 py-0.2 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-[10px] font-bold hover:bg-cyan-500/35"
+                                                                    title="此股有發行流通中可轉債，點擊查看套利與轉換條款"
+                                                                >
+                                                                    💎CB×{cbByStockMap.get(s.code).length}
+                                                                </button>
+                                                            )}
+                                                        </div>
                                                         <div className="text-[10px] text-slate-400 font-normal">{getAccName(s.accountId)} · {s.lastSyncedAt}</div>
                                                     </td>
                                                     <td className="p-3 text-center font-mono">{s.lots}</td>
@@ -8203,13 +9170,27 @@ function fetchRealMacroData_() {
                                                 已整合：魚身雷達 ＋ 4綠燈 ＋ 6逃命警訊（去除重複死鎖・分級控倉）
                                             </span>
                                         </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => openBrokerModal(selectedStock.code, selectedStock.name)}
-                                            className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold text-[11px]"
-                                        >
-                                            🕵️‍♂️ 點此加看前15大分點「吃貨 / 隔日沖 / 出貨」判讀 ↗
-                                        </button>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-950 border border-amber-500/45 text-[11px]">
+                                                <span className="text-slate-300 font-bold">💰 總本金</span>
+                                                <EditableNumberInput
+                                                    min={10}
+                                                    step="10"
+                                                    fallback={200}
+                                                    value={totalCapitalWan}
+                                                    onChangeValue={val => setTotalCapitalWan(val)}
+                                                    className="w-16 bg-slate-900 border border-slate-700 focus:border-amber-400 rounded px-1.5 py-0.5 text-right font-mono font-bold text-amber-300 focus:outline-none"
+                                                />
+                                                <span className="text-slate-400">萬</span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => openBrokerModal(selectedStock.code, selectedStock.name)}
+                                                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold text-[11px]"
+                                            >
+                                                🕵️‍♂️ 點此加看前15大分點「吃貨 / 隔日沖 / 出貨」判讀 ↗
+                                            </button>
+                                        </div>
                                     </div>
 
                                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -8295,6 +9276,15 @@ function fetchRealMacroData_() {
                                     </div>
                                 </div>
                             )}
+
+                            {/* 💎 個股發行可轉債 (CB 1.2.3.4...) 條款籌碼透視與現股套利試算面板 */}
+                            <StockCbPanel
+                                stockCode={selectedStock.code}
+                                stockName={selectedStock.name}
+                                liveStockClose={selectedStock.todayClose}
+                                cbList={cbByStockMap.get(selectedStock.code) || []}
+                                onOpenCbRadar={openCbRadarForStock}
+                            />
 
                             {/* 🐟 中段魚身 100 分大數據選股雷達 */}
                             {selectedStock.fishBody && (
