@@ -55,9 +55,25 @@ async function fetchJsonWithRetry(url, label, retries = 3, timeoutMs = 15000) {
 async function main() {
     console.log("📡 開始抓取台股上市 (TWSE) 與上櫃 (TPEx) 全市場最新盤後總表...");
 
-    const [twseArr, tpexArr, tpexInst, stockInfoRes] = await Promise.all([
-        fetchJsonWithRetry("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", "證交所 STOCK_DAY_ALL"),
-        fetchJsonWithRetry("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes", "櫃買中心收盤行情"),
+    const fetchTpexMainDaily = async () => {
+        try {
+            const res = await fetch("https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes", {
+                method: "POST",
+                headers: { ...UA_HEADERS, "Content-Type": "application/x-www-form-urlencoded" },
+                body: "response=json"
+            });
+            if (!res.ok) return null;
+            return await res.json();
+        } catch (_) {
+            return null;
+        }
+    };
+
+    const [twseMainJson, tpexMainJson, twseArr, tpexArr, tpexInst, stockInfoRes] = await Promise.all([
+        fetchJsonWithRetry("https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=ALLBUT0999&response=json", "證交所主站 MI_INDEX"),
+        fetchTpexMainDaily(),
+        fetchJsonWithRetry("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", "證交所 OpenAPI STOCK_DAY_ALL"),
+        fetchJsonWithRetry("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes", "櫃買中心 OpenAPI 收盤行情"),
         fetchJsonWithRetry("https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading", "櫃買中心三大法人"),
         fetchJsonWithRetry("https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockInfo", "FinMind 產業分類表")
     ]);
@@ -75,22 +91,23 @@ async function main() {
         }
     }
 
-    let tradeDate = new Date().toISOString().slice(0, 10);
-    let twseYmd = "";
+    const ymdToDateObj = (ymdStr) => {
+        const s = String(ymdStr || "").replace(/\D/g, "");
+        if (s.length !== 8) return null;
+        return { iso: `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`, ymd: s };
+    };
 
-    if (Array.isArray(twseArr) && twseArr.length > 0 && twseArr[0]?.Date) {
-        const dt = rocToDateObj(twseArr[0].Date);
-        if (dt) {
-            tradeDate = dt.iso;
-            twseYmd = dt.ymd;
-        }
-    } else if (Array.isArray(tpexArr) && tpexArr.length > 0 && tpexArr[0]?.Date) {
-        const dt = rocToDateObj(tpexArr[0].Date);
-        if (dt) {
-            tradeDate = dt.iso;
-            twseYmd = dt.ymd;
-        }
-    }
+    const twseOpenDt = Array.isArray(twseArr) && twseArr[0]?.Date ? rocToDateObj(twseArr[0].Date) : null;
+    const tpexOpenDt = Array.isArray(tpexArr) && tpexArr[0]?.Date ? rocToDateObj(tpexArr[0].Date) : null;
+    const twseMainTable = (twseMainJson?.tables || []).find(t => Array.isArray(t?.data) && t.data.length > 500) || null;
+    const twseMainDt = twseMainTable && twseMainJson?.date ? ymdToDateObj(twseMainJson.date) : null;
+    const tpexMainRows = tpexMainJson?.tables?.[0]?.data;
+    const tpexMainDt = Array.isArray(tpexMainRows) && tpexMainRows.length > 300 && tpexMainJson?.date ? ymdToDateObj(tpexMainJson.date) : null;
+
+    // 自動挑選最新交易日期（優先主站即時盤後日期，避免 openapi.twse.com.tw 快取延遲一日）
+    const candidateDts = [twseMainDt, tpexMainDt, twseOpenDt, tpexOpenDt].filter(Boolean).sort((a, b) => b.ymd.localeCompare(a.ymd));
+    let tradeDate = candidateDts[0]?.iso || new Date().toISOString().slice(0, 10);
+    let twseYmd = candidateDts[0]?.ymd || "";
 
     const t86Url = `https://www.twse.com.tw/rwd/zh/fund/T86?selectType=ALLBUT0999&response=json${twseYmd ? `&date=${twseYmd}` : ""}`;
     const twseT86 = await fetchJsonWithRetry(t86Url, `證交所三大法人 T86 (${twseYmd || "最新"})`);
@@ -98,7 +115,40 @@ async function main() {
     const itemsMap = new Map();
     const sourceParts = [];
 
-    if (Array.isArray(twseArr) && twseArr.length > 200) {
+    const useTwseMain = Boolean(twseMainTable && twseMainDt && (!twseOpenDt || twseMainDt.ymd >= twseOpenDt.ymd));
+    if (useTwseMain) {
+        sourceParts.push("證交所主站MI_INDEX");
+        for (const r of twseMainTable.data) {
+            const code = String(r[0] || "").trim();
+            if (!isOrdinaryStock(code)) continue;
+            const close = parseNumClean(r[8]);
+            const volShares = parseNumClean(r[2]);
+            const tradeVal = parseNumClean(r[4]);
+            if (!(close > 0) || !(volShares > 0)) continue;
+            const signText = String(r[9] || "").replace(/<[^>]+>/g, "").trim();
+            const absDiff = parseNumClean(r[10]);
+            const chg = Number.isFinite(absDiff)
+                ? (signText.includes("-") ? -Math.abs(absDiff) : signText.includes("+") ? Math.abs(absDiff) : 0)
+                : 0;
+            const prev = (close - chg) > 0 ? (close - chg) : close;
+            const dayChgPct = prev > 0 ? ((chg / prev) * 100) : 0;
+            itemsMap.set(code, {
+                code,
+                name: String(r[1] || code).trim(),
+                market: "上市",
+                industry: industryMap.get(code) || "",
+                open: parseNumClean(r[5]) || close,
+                high: parseNumClean(r[6]) || close,
+                low: parseNumClean(r[7]) || close,
+                close,
+                dayChgPct: Number(dayChgPct.toFixed(2)),
+                volLots: Math.round(volShares / 1000),
+                turnoverB: Number(((Number.isFinite(tradeVal) ? tradeVal : close * volShares) / 1e8).toFixed(2)),
+                instNetLots: null,
+                trustNetLots: null
+            });
+        }
+    } else if (Array.isArray(twseArr) && twseArr.length > 200) {
         sourceParts.push("證交所TWSE");
         for (const r of twseArr) {
             const code = String(r.Code || "").trim();
@@ -128,7 +178,36 @@ async function main() {
         }
     }
 
-    if (Array.isArray(tpexArr) && tpexArr.length > 150) {
+    const useTpexMain = Boolean(Array.isArray(tpexMainRows) && tpexMainDt && (!tpexOpenDt || tpexMainDt.ymd >= tpexOpenDt.ymd));
+    if (useTpexMain) {
+        sourceParts.push("櫃買主站dailyQuotes");
+        for (const r of tpexMainRows) {
+            const code = String(r[0] || "").trim();
+            if (!isOrdinaryStock(code) || itemsMap.has(code)) continue;
+            const close = parseNumClean(r[2]);
+            const volShares = parseNumClean(r[8]);
+            const tradeVal = parseNumClean(r[9]);
+            if (!(close > 0) || !(volShares > 0)) continue;
+            const chg = parseNumClean(r[3]);
+            const prev = Number.isFinite(chg) && (close - chg) > 0 ? (close - chg) : close;
+            const dayChgPct = prev > 0 && Number.isFinite(chg) ? ((chg / prev) * 100) : 0;
+            itemsMap.set(code, {
+                code,
+                name: String(r[1] || code).trim(),
+                market: "上櫃",
+                industry: industryMap.get(code) || "",
+                open: parseNumClean(r[4]) || close,
+                high: parseNumClean(r[5]) || close,
+                low: parseNumClean(r[6]) || close,
+                close,
+                dayChgPct: Number(dayChgPct.toFixed(2)),
+                volLots: Math.round(volShares / 1000),
+                turnoverB: Number(((Number.isFinite(tradeVal) ? tradeVal : close * volShares) / 1e8).toFixed(2)),
+                instNetLots: null,
+                trustNetLots: null
+            });
+        }
+    } else if (Array.isArray(tpexArr) && tpexArr.length > 150) {
         sourceParts.push("櫃買TPEx");
         for (const r of tpexArr) {
             const code = String(r.SecuritiesCompanyCode || "").trim();

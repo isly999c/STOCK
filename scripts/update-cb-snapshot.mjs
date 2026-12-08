@@ -158,32 +158,70 @@ async function fetchLatestAdjustedConversionPrices() {
     }
 }
 
-async function fetchStockPricesMap() {
+const rocToIsoDate = (rocStr) => {
+    const s = String(rocStr || "").trim();
+    if (!/^\d{6,7}$/.test(s)) return "";
+    const y = parseInt(s.slice(0, s.length - 4), 10) + 1911;
+    return `${y}-${s.slice(-4, -2)}-${s.slice(-2)}`;
+};
+
+async function fetchStockPricesMap(targetDateIso = "") {
     const stockMap = new Map();
+    const targetYmd = targetDateIso ? targetDateIso.replace(/-/g, "") : "";
+    const targetSlash = targetDateIso ? targetDateIso.replace(/-/g, "/") : "";
+
+    const putStock = (code, info) => {
+        const prev = stockMap.get(code);
+        // 若有指定目標 CB 收盤日期，與目標日期完全同日者擁有最高優先權；否則保留較新交易日
+        if (targetDateIso && info.tradeDate === targetDateIso) {
+            stockMap.set(code, info);
+            return;
+        }
+        if (prev && targetDateIso && prev.tradeDate === targetDateIso) {
+            return;
+        }
+        if (!prev || !prev.tradeDate || (info.tradeDate && info.tradeDate >= prev.tradeDate)) {
+            stockMap.set(code, info);
+        }
+    };
+
     try {
         const snap = JSON.parse(await fs.readFile(MARKET_SNAP_FILE, "utf8"));
         if (Array.isArray(snap?.items)) {
+            const snapDate = String(snap.tradeDate || "").trim();
             for (const it of snap.items) {
-                stockMap.set(String(it.code), {
+                putStock(String(it.code), {
                     name: it.name,
                     market: it.market,
                     close: Number(it.close),
                     dayChgPct: Number(it.dayChgPct || 0),
                     volLots: Number(it.volLots || 0),
-                    tradeDate: snap.tradeDate || ""
+                    tradeDate: snapDate
                 });
             }
         }
     } catch (_) { }
 
-    // 同步再抓一次最新 TWSE 與 TPEx 官方收盤確保股價與今日 CB 行情同日對齊
-    try {
-        const [twseRes, tpexRes] = await Promise.all([
-            fetch("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", { headers: UA_HEADERS }),
-            fetch("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes", { headers: UA_HEADERS })
-        ]);
-        if (twseRes.ok) {
-            const arr = await twseRes.json();
+    // 1. 優先抓取證交所主站 MI_INDEX 與櫃買主站 dailyQuotes（精確對齊 CB 收盤日，解決 openapi.twse.com.tw 延遲一日與隔日盤中空表問題）
+    const twseMainUrl = `https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=ALLBUT0999&response=json${targetYmd ? `&date=${targetYmd}` : ""}`;
+    const tpexBody = targetSlash ? `date=${encodeURIComponent(targetSlash)}&response=json` : "response=json";
+
+    const [twseMainRes, tpexMainRes, twseOpenRes, tpexOpenRes] = await Promise.allSettled([
+        fetch(twseMainUrl, { headers: UA_HEADERS }),
+        fetch("https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes", {
+            method: "POST",
+            headers: { ...UA_HEADERS, "Content-Type": "application/x-www-form-urlencoded" },
+            body: tpexBody
+        }),
+        fetch("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", { headers: UA_HEADERS }),
+        fetch("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes", { headers: UA_HEADERS })
+    ]);
+
+    // 先處理 OpenAPI 備援（帶有 Date 欄位）
+    if (twseOpenRes.status === "fulfilled" && twseOpenRes.value.ok) {
+        try {
+            const arr = await twseOpenRes.value.json();
+            const openDate = rocToIsoDate(arr?.[0]?.Date);
             for (const r of (arr || [])) {
                 const code = String(r.Code || "").trim();
                 const close = parseNumClean(r.ClosingPrice);
@@ -191,18 +229,23 @@ async function fetchStockPricesMap() {
                 const chg = parseNumClean(r.Change);
                 if (/^[1-9]\d{3}$/.test(code) && close > 0) {
                     const prev = Number.isFinite(chg) && (close - chg) > 0 ? (close - chg) : close;
-                    stockMap.set(code, {
+                    putStock(code, {
                         name: String(r.Name || code).trim(),
                         market: "上市",
                         close,
                         dayChgPct: Number((Number.isFinite(chg) && prev > 0 ? (chg / prev) * 100 : 0).toFixed(2)),
-                        volLots: Number.isFinite(vol) ? Math.round(vol / 1000) : 0
+                        volLots: Number.isFinite(vol) ? Math.round(vol / 1000) : 0,
+                        tradeDate: openDate
                     });
                 }
             }
-        }
-        if (tpexRes.ok) {
-            const arr = await tpexRes.json();
+        } catch (_) { }
+    }
+
+    if (tpexOpenRes.status === "fulfilled" && tpexOpenRes.value.ok) {
+        try {
+            const arr = await tpexOpenRes.value.json();
+            const openDate = rocToIsoDate(arr?.[0]?.Date);
             for (const r of (arr || [])) {
                 const code = String(r.SecuritiesCompanyCode || "").trim();
                 const close = parseNumClean(r.Close);
@@ -210,17 +253,80 @@ async function fetchStockPricesMap() {
                 const chg = parseNumClean(r.Change);
                 if (/^[1-9]\d{3}$/.test(code) && close > 0) {
                     const prev = Number.isFinite(chg) && (close - chg) > 0 ? (close - chg) : close;
-                    stockMap.set(code, {
+                    putStock(code, {
                         name: String(r.CompanyName || code).trim(),
                         market: "上櫃",
                         close,
                         dayChgPct: Number((Number.isFinite(chg) && prev > 0 ? (chg / prev) * 100 : 0).toFixed(2)),
-                        volLots: Number.isFinite(vol) ? Math.round(vol / 1000) : 0
+                        volLots: Number.isFinite(vol) ? Math.round(vol / 1000) : 0,
+                        tradeDate: openDate
                     });
                 }
             }
+        } catch (_) { }
+    }
+
+    // 再處理證交所主站 MI_INDEX（當日即時盤後收盤價，精確覆蓋 OpenAPI 舊快取）
+    if (twseMainRes.status === "fulfilled" && twseMainRes.value.ok) {
+        try {
+            const j = await twseMainRes.value.json();
+            const mainDate = fmtYmdToIso(j?.date);
+            const stockTable = (j?.tables || []).find(t => Array.isArray(t?.data) && t.data.length > 500);
+            if (stockTable && mainDate) {
+                for (const r of stockTable.data) {
+                    const code = String(r[0] || "").trim();
+                    const close = parseNumClean(r[8]);
+                    if (!/^[1-9]\d{3}$/.test(code) || !(close > 0)) continue;
+                    const vol = parseNumClean(r[2]);
+                    const signText = String(r[9] || "").replace(/<[^>]+>/g, "").trim();
+                    const absDiff = parseNumClean(r[10]);
+                    const chg = Number.isFinite(absDiff)
+                        ? (signText.includes("-") ? -Math.abs(absDiff) : signText.includes("+") ? Math.abs(absDiff) : 0)
+                        : 0;
+                    const prev = (close - chg) > 0 ? (close - chg) : close;
+                    putStock(code, {
+                        name: String(r[1] || code).trim(),
+                        market: "上市",
+                        close,
+                        dayChgPct: Number((prev > 0 ? (chg / prev) * 100 : 0).toFixed(2)),
+                        volLots: Number.isFinite(vol) ? Math.round(vol / 1000) : 0,
+                        tradeDate: mainDate
+                    });
+                }
+            }
+        } catch (err) {
+            console.warn("[警告] 解析證交所主站 MI_INDEX 失敗:", err.message);
         }
-    } catch (_) { }
+    }
+
+    // 再處理櫃買中心主站 dailyQuotes（當日即時盤後收盤價）
+    if (tpexMainRes.status === "fulfilled" && tpexMainRes.value.ok) {
+        try {
+            const j = await tpexMainRes.value.json();
+            const mainDate = fmtYmdToIso(j?.date) || rocSlashToIso(j?.date);
+            const rows = j?.tables?.[0]?.data;
+            if (Array.isArray(rows) && rows.length > 300 && mainDate) {
+                for (const r of rows) {
+                    const code = String(r[0] || "").trim();
+                    const close = parseNumClean(r[2]);
+                    if (!/^[1-9]\d{3}$/.test(code) || !(close > 0)) continue;
+                    const chg = parseNumClean(r[3]);
+                    const vol = parseNumClean(r[8]);
+                    const prev = Number.isFinite(chg) && (close - chg) > 0 ? (close - chg) : close;
+                    putStock(code, {
+                        name: String(r[1] || code).trim(),
+                        market: "上櫃",
+                        close,
+                        dayChgPct: Number((Number.isFinite(chg) && prev > 0 ? (chg / prev) * 100 : 0).toFixed(2)),
+                        volLots: Number.isFinite(vol) ? Math.round(vol / 1000) : 0,
+                        tradeDate: mainDate
+                    });
+                }
+            }
+        } catch (err) {
+            console.warn("[警告] 解析櫃買主站 dailyQuotes 失敗:", err.message);
+        }
+    }
 
     return stockMap;
 }
@@ -228,11 +334,10 @@ async function fetchStockPricesMap() {
 async function main() {
     console.log("📡 開始整合櫃買中心與公開資訊觀測站全市場可轉債 (CB) 真實資料...");
 
-    const [issRes, quoteInfo, convInfo, stockMap] = await Promise.all([
+    const [issRes, quoteInfo, convInfo] = await Promise.all([
         fetch("https://www.tpex.org.tw/openapi/v1/bond_ISSBD5_data", { headers: UA_HEADERS }),
         fetchLatestCbDailyQuotes(),
-        fetchLatestAdjustedConversionPrices(),
-        fetchStockPricesMap()
+        fetchLatestAdjustedConversionPrices()
     ]);
 
     if (!issRes.ok) {
@@ -240,6 +345,8 @@ async function main() {
     }
     const issArr = await issRes.json();
     const todayIso = quoteInfo.quoteDate || new Date().toISOString().slice(0, 10);
+    // 依據 CB 最新收盤日期精確抓取完全同日的上市櫃現股收盤價
+    const stockMap = await fetchStockPricesMap(quoteInfo.quoteDate || "");
 
     const items = [];
     for (const r of (issArr || [])) {
@@ -299,12 +406,17 @@ async function main() {
         const convEndDate = fmtYmdToIso(r["Conversion/ExchangePeriodEndDate"]) || maturityDate;
         const inLockup = Boolean(convStartDate && todayIso < convStartDate);
 
+        const stockTradeDate = stk?.tradeDate || "";
+        const dateMismatch = Boolean(quoteInfo.quoteDate && stockTradeDate && stockTradeDate !== quoteInfo.quoteDate);
+
         items.push({
             cbCode,
             cbName: String(r.ShortName || cbCode).trim(),
             stockCode,
             stockName: stk?.name || String(r.IssuerName || stockCode).trim(),
             stockMarket: stk?.market || "上市櫃",
+            stockTradeDate,
+            dateMismatch,
             series: Number(r.SeriesNumber || 1),
             guaranteed: String(r.Guaranteed) === "1", // true: 有擔保, false: 無擔保
             issueDate: fmtYmdToIso(r.IssueDate),
@@ -356,14 +468,18 @@ async function main() {
         process.exit(1);
     }
 
-    const discountCount = items.filter(x => x.premiumPct !== null && x.premiumPct < 0).length;
-    const actionableArbCount = items.filter(x => x.netArbPct !== null && x.netArbPct > 0 && !x.inLockup && x.hasTodayTrade).length;
+    const discountCount = items.filter(x => x.premiumPct !== null && x.premiumPct < 0 && !x.dateMismatch).length;
+    const actionableArbCount = items.filter(x => x.netArbPct !== null && x.netArbPct > 0 && !x.inLockup && x.hasTodayTrade && !x.dateMismatch).length;
+
+    const alignedCount = items.filter(x => !x.dateMismatch && x.stockTradeDate === todayIso).length;
 
     const payload = {
         updatedAt: new Date().toISOString(),
         quoteDate: todayIso,
+        stockTradeDate: todayIso,
+        alignedCount,
         mopsConvReportYm: convInfo.reportYm,
-        source: "櫃買中心 TPEx (ISSBD5 + RSTA0113) ＋ 公開資訊觀測站 CBTRN 最新轉換價",
+        source: "證交所主站 MI_INDEX ＋ 櫃買中心 TPEx (dailyQuotes + ISSBD5 + RSTA0113) ＋ 公開資訊觀測站 CBTRN",
         totalCount: items.length,
         discountCount,
         actionableArbCount,
