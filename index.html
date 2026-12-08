@@ -3836,7 +3836,14 @@ function fetchRealMacroData_() {
                     noteTitle = "尚無今日 CB 市場成交價，可於下方輸入預估 CB 價格進行模擬試算";
                     noteDetail = `每 1 張 ${cb.cbName} 可換 ${sharesPerCb.toFixed(2)} 股 ${cb.stockName}（目前轉換價值 ${convValueTwd ? convValueTwd.toLocaleString() + " 元" : "-"}）。`;
                 } else if (premiumPct < 0) {
-                    if (netArbTwd > 250 && (!cb.inLockup || isSim) && (cb.hasTodayTrade || isSim)) {
+                    if (cb.dateMismatch && !isSim) {
+                        statusType = "DATE_MISMATCH";
+                        statusBadge = `⚠️ 日期未對齊 (${cb.stockTradeDate || "舊日"})`;
+                        statusStyle = "bg-rose-500/25 text-rose-200 border-rose-400";
+                        canArbitrage = false;
+                        noteTitle = `⚠️ 現股收盤日 (${cb.stockTradeDate || "未知"}) 與 CB 收盤日不一致，嚴禁跨日比價套利！`;
+                        noteDetail = `請點擊右上角「⚡ 重新掃描全市場 CB」同步同日收盤價，或開啟模擬器手動輸入當日即時現股價與 CB 委賣價。`;
+                    } else if (netArbTwd > 250 && (!cb.inLockup || isSim) && (cb.hasTodayTrade || isSim)) {
                         statusType = "ARB_READY";
                         statusBadge = `💰 折價 ${fmtSign(premiumPct, 2)}（可鎖單套利！）`;
                         statusStyle = "bg-emerald-500 text-slate-950 border-emerald-300";
@@ -5412,7 +5419,7 @@ function fetchRealMacroData_() {
                                     </span>
                                 </div>
                                 <div className="text-[11px] text-slate-400 mt-0.5 font-mono">
-                                    行情日期：{cbSnap?.quoteDate || "最新"} ｜ 轉換價重設月報：{cbSnap?.mopsConvReportYm || "最新"} ｜ 來源：{cbSnap?.source || "櫃買中心 TPEx ＋ 公開資訊觀測站"}
+                                    CB行情日：{cbSnap?.quoteDate || "最新"} ｜ 現股收盤日：{cbSnap?.stockTradeDate || cbSnap?.quoteDate || "最新"}（同日對齊） ｜ 轉換價月報：{cbSnap?.mopsConvReportYm || "最新"} ｜ 來源：{cbSnap?.source || "證交所主站 ＋ 櫃買中心 TPEx ＋ 公開資訊觀測站"}
                                 </div>
                             </div>
 
